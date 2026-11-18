@@ -4,10 +4,18 @@
   "description": "Hospital management backend built on top of the OpenEMR API (standard + FHIR R4)",
   "main": "dist/app.js",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
+    "build:client": "npm run build -w @e-dokita/openemr-client",
+    "dev:client": "npm run dev -w @e-dokita/openemr-client",
+    "prebuild": "npm run build:client",
     "build": "esbuild app.ts --bundle --platform=node --target=node18 --format=esm --packages=external --outfile=dist/app.js",
     "start": "node dist/app.js",
+    "predev": "npm run build:client",
     "dev": "tsx watch app.ts",
+    "pretypecheck": "npm run build:client",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -39,6 +47,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@e-dokita/openemr-client": "*",
     "@epic-web/remember": "^1.1.0",
     "@node-rs/argon2": "^2.2.2",
     "@types/fhir": "^0.0.44",

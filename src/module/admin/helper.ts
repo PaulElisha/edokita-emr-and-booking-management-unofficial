@@ -11,7 +11,7 @@ export async function countResources(
 ): Promise<Result<number>> {
  const client = getOpenEMRClient();
  try {
-  const bundle = await client.fhirSearch(resourceType, {
+  const bundle = await client.fhir.search(resourceType, {
    ...params,
    _count: 1,
   });

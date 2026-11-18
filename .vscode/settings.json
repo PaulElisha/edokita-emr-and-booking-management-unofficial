@@ -86,6 +86,8 @@
   "workbench.tree.renderIndentGuides": "always",
   "workbench.editor.alwaysShowEditorActions": true,
   "workbench.preferredHighContrastLightColorTheme": "Cursor Dark Midnight",
-  "debug.javascript.autoAttachFilter": "off"
+  "debug.javascript.autoAttachFilter": "off",
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true
   // set as "true" to run 'prettier' last not first
 }

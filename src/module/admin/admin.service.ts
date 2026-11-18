@@ -3,7 +3,7 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { countResources } from "@module/admin/helper.ts";
-import { listOpenEMRUsers } from "@module/openemr/helper.ts";
+import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 import type { Result } from "@shared/types.ts";
 import { toError } from "@shared/error/error.ts";
 
@@ -73,7 +73,7 @@ class AdminService {
  ): Promise<Result<AdminFacility[]>> => {
   const client = getOpenEMRClient();
   try {
-   const facilities = await client.standardGet<AdminFacility>("/api/facility");
+   const facilities = await client.standard.get<AdminFacility>("/api/facility");
    return [facilities, null];
   } catch (e) {
    return [null, toError(e)];

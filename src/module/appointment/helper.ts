@@ -4,7 +4,7 @@ import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { OpenEMR } from "@/env.ts";
 import APIError from "@error/APIError.ts";
-import { type QueryValue } from "../../config/openemr-client/client.ts";
+import type { QueryValue } from "@e-dokita/openemr-client";
 import type {
  AppointmentListQuery,
  AppointmentWindowInput,
@@ -19,7 +19,7 @@ import {
  isValid,
 } from "date-fns";
 import { toError } from "@shared/error/error.ts";
-import { listOpenEMRUsers } from "@module/openemr/helper.ts";
+import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 import {
  mapAppointment,
  type MappedAppointment,
@@ -123,7 +123,7 @@ export async function fetchBookedWindows(
 ): Promise<Result<TimeWindow[]>> {
  const client = getOpenEMRClient();
  try {
-  const bundle = await client.fhirSearch("Appointment", {
+  const bundle = await client.fhir.search("Appointment", {
    date,
    _count: APPOINTMENT_FETCH_CAP,
   });
@@ -198,12 +198,12 @@ export async function findAppointment(
 ): Promise<Result<MappedAppointment | null>> {
  const client = getOpenEMRClient();
  try {
-  const [row] = await client.standardGet<{ pc_uuid?: string }>(
+  const [row] = await client.standard.get<{ pc_uuid?: string }>(
    `/api/appointment/${eid}`,
   );
   const uuid = row?.pc_uuid;
   if (!uuid) return [null, null];
-  const appointment = await client.fhirRead<FhirAppointment>(
+  const appointment = await client.fhir.read<FhirAppointment>(
    "Appointment",
    uuid,
   );

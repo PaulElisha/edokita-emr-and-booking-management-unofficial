@@ -669,7 +669,7 @@ APP_JWT_PUBLIC_KEY=
 - **Stale refresh token** after manually curling the token endpoint: OpenEMR rotates refresh tokens,
   so a manual exchange invalidates what the app stored. Re‑run the auth‑code flow for that user, or
   update `openemr_tokens`.
-- **`oauth4webapi` token exchange** (`config/auth/oauth.ts`) validates the `id_token` `iss` claim, which
+- **`oauth4webapi` token exchange** (`config/openemr/oauth.config.ts`) validates the `id_token` `iss` claim, which
    OpenEMR stamps as `$OPENEMR_URL/oauth2/default` — **not** the site root. Use `OpenEMR.issuer` as the
    `AuthorizationServer.issuer`. It also hard‑refuses plain‑HTTP endpoints, so local dev must pass
    `oauthOptions` (`{ [allowInsecureRequests]: true }`, auto‑enabled when `OPENEMR_URL` is `http:`) to the

@@ -1,11 +1,10 @@
 /** @format */
 
-import OpenEMRClient, { openemr } from "../../config/openemr-client/client.ts";
+import { createOpenEMRClient } from "@module/openemr/client-factory.ts";
 import APIError from "@error/APIError.ts";
 import AppError from "@error/app-error.ts";
-import { verifyAppToken } from "@auth/jwt.ts";
+import { verifyJwt } from "@auth/jwt.ts";
 import { runWithOpenEMR } from "@openemr/context.ts";
-import { getOpenEMRToken } from "@openemr/service.config.ts";
 import { findUserById, type AuthUser } from "@module/user/helper.ts";
 import { errors as jwtErrors } from "jose";
 import type { NextFunction, Request, Response } from "express";
@@ -15,13 +14,13 @@ export const authenticate = async (
  _res: Response,
  next: NextFunction,
 ) => {
- const header = req.header("authorization") ?? "";
+ const header = req.headers.authorization ?? "";
  const [scheme, token] = header.split(" ");
  if (scheme?.toLowerCase() !== "bearer" || !token) {
   return next(APIError.unauthorized());
  }
  try {
-  const payload = await verifyAppToken(token);
+  const payload = await verifyJwt(token);
   if (!payload.userId) {
    return next(APIError.unauthorized("Invalid session token"));
   }
@@ -51,15 +50,9 @@ export const withOpenEMR = async (
  if (!req.user) {
   return next(APIError.unauthorized());
  }
- if (req.user.role === "patient") {
-  req.openemr = openemr;
-  return runWithOpenEMR(openemr, next);
- }
- const userId = req.user.userId;
- req.openemr = new OpenEMRClient(async (force?: boolean) => {
-  const [token, err] = await getOpenEMRToken(userId, force);
-  if (err || !token) throw err;
-  return token;
+ req.openemr = createOpenEMRClient({
+  kind: req.user.role === "patient" ? "patient" : "staff",
+  userId: req.user.userId,
  });
  return runWithOpenEMR(req.openemr, next);
 };

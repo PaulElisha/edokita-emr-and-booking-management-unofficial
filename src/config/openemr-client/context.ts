@@ -2,7 +2,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import APIError from "@error/APIError.ts";
-import type OpenEMRClient from "./client.ts";
+import type { OpenEMRClient } from "@e-dokita/openemr-client";
 
 const storage = new AsyncLocalStorage<OpenEMRClient>();
 

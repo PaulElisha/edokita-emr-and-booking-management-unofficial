@@ -3,26 +3,30 @@ import APIError from "@error/APIError.ts";
 import AsyncHandler from "@middleware/async-handler.ts";
 import type { AuthRequest, OpenEMRRequest } from "@shared/http.ts";
 import { requireUserId } from "@module/auth/helper.ts";
-import OpenEMRService, {
+import OpenEMRConnectionService, {
  type CallbackQuery,
-} from "@module/openemr/openemr.service.ts";
+} from "@module/openemr/connection.service.ts";
 import type { Request, Response } from "express";
 
 class OpenEMRController {
  authorize = AsyncHandler(async (req: AuthRequest, res: Response) => {
-  const [data, err] = await OpenEMRService.startAuthorization(requireUserId(req));
+  const [data, err] = await OpenEMRConnectionService.buildAuthorizationRedirectUrl(
+   requireUserId(req),
+  );
   if (err) throw err;
   res.json({ success: true, data });
  });
 
  refresh = AsyncHandler(async (req: AuthRequest, res: Response) => {
-  const [data, err] = await OpenEMRService.refresh(requireUserId(req));
+  const [data, err] = await OpenEMRConnectionService.refreshUserConnection(
+   requireUserId(req),
+  );
   if (err) throw err;
   res.json({ success: true, data });
  });
 
  ping = AsyncHandler(async (req: OpenEMRRequest, res: Response) => {
-  const data = await req.openemr.standardGet("/api/version");
+  const data = await req.openemr.standard.get("/api/version");
   res.json({ success: true, data });
  });
 
@@ -38,7 +42,8 @@ class OpenEMRController {
   try {
    if (error) throw APIError.badRequest(error);
    if (!code || !state) throw APIError.badRequest("Missing code or state");
-   const [, err] = await OpenEMRService.handleCallback(code, state);
+   const [, err] =
+    await OpenEMRConnectionService.processAuthorizationCallback(code, state);
    if (err) throw err;
    res.redirect(`${Env.FRONTEND_URL}/auth/callback?connected=1`);
   } catch (e) {

@@ -3,7 +3,7 @@
 import { getOpenEMRClient, runWithOpenEMR } from "@openemr/context.ts";
 
 import type { CreateDoctorInput } from "@module/doctor/doctor.service.ts";
-import { openemr } from "../../config/openemr-client/client.ts";
+import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
 import {
  mapAppointment,
  type MappedPractitioner,
@@ -18,7 +18,7 @@ import type { Result } from "@shared/types.ts";
 import type { FhirAppointment } from "@shared/types/fhir.ts";
 import { toError } from "@shared/error/error.ts";
 import { findUserPractitionerId } from "@module/user/helper.ts";
-import { listOpenEMRUsers } from "@module/openemr/helper.ts";
+import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 
 const CONNECTED_PATIENT_APPOINTMENT_FETCH = 500;
 
@@ -128,7 +128,7 @@ export async function findConnectedPatientIds(
   const [practitionerId, err] = await findUserPractitionerId(userId);
   if (err || !practitionerId) return [null, err];
 
-  const bundle = await client.fhirSearch("Appointment", {
+  const bundle = await client.fhir.search("Appointment", {
    _count: CONNECTED_PATIENT_APPOINTMENT_FETCH,
   });
   const ids = [

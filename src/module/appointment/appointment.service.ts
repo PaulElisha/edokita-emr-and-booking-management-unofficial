@@ -8,7 +8,7 @@ import {
  mapAppointment,
  type MappedAppointment,
 } from "@shared/utils/fhir-mapper.ts";
-import { openemr } from "../../config/openemr-client/client.ts";
+import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
 import { countParam } from "@shared/schemas/common.ts";
 import {
  appointmentSearchScope,
@@ -131,7 +131,7 @@ class AppointmentService {
    const [scope, serr] = await appointmentSearchScope(query, user);
    if (serr || !scope) return [null, serr];
 
-   const bundle = await client.fhirSearch("Appointment", {
+   const bundle = await client.fhir.search("Appointment", {
     _count: APPOINTMENT_FETCH_CAP,
     date: query.date,
     ...scope.params,
@@ -279,7 +279,7 @@ class AppointmentService {
    const patientId = (appointment.patientId ?? user.openemr.patientId)!;
    const pid = user.openemr.patientPid ?? patientId;
 
-   const rows = await client.standardGet<{
+   const rows = await client.standard.get<{
     pc_eid?: string | number;
     pc_uuid?: string;
    }>(`/api/patient/${pid}/appointment`);
@@ -288,7 +288,7 @@ class AppointmentService {
     return [null, APIError.notFound("Appointment not found")];
    }
 
-   await client.standardDelete(
+   await client.standard.delete(
     `/api/patient/${pid}/appointment/${match.pc_eid}`,
    );
    await removeOverride(id);
@@ -319,7 +319,7 @@ class AppointmentService {
    if (conflict) return [null, conflict];
 
    const booking: AppointmentBooking = { patientId, window };
-   const [created] = await client.standardPost<{ id?: string | number }>(
+   const [created] = await client.standard.post<{ id?: string | number }>(
     `/api/patient/${pid}/appointment`,
     buildAppointmentPayload(input, booking, providerId),
    );

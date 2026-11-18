@@ -1,7 +1,7 @@
 /** @format */
 
 import { OpenEMR } from "@/env.ts";
-import { openemr } from "../../config/openemr-client/client.ts";
+import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
 import type { Result } from "@shared/types.ts";
 import { toError } from "@shared/error/error.ts";
 
@@ -32,7 +32,7 @@ interface VersionRow {
 class SystemService {
  version = async (): Promise<Result<VersionInfo>> => {
   try {
-   const rows = await openemr.standardGet<VersionRow>("/api/version");
+   const rows = await openemr.standard.get<VersionRow>("/api/version");
    const row = rows[0] ?? {};
 
    const version =
@@ -59,7 +59,7 @@ class SystemService {
 
  capability = async (): Promise<Result<CapabilityStatement>> => {
   try {
-   const metadata = await openemr.fhirGet<{
+   const metadata = await openemr.fhir.get<{
     rest?: Array<{ resource?: Array<{ type?: string }> }>;
    }>("/metadata");
    return [

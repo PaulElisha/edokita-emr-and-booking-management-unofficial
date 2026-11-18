@@ -3,9 +3,9 @@
 import APIError from "@error/APIError.ts";
 import logger from "@app/logger.ts";
 import { Transactional } from "@db/transaction.ts";
-import OpenEMRService, {
- ROLE_SCOPES,
-} from "@module/openemr/openemr.service.ts";
+import { provisionOpenEMRUser } from "@module/openemr/provision.service.ts";
+import OpenEMRConnectionService from "@module/openemr/connection.service.ts";
+import { ROLE_SCOPES } from "@openemr-config/user.config.ts";
 import {
  bumpSessionEpoch,
  createUser,
@@ -20,8 +20,11 @@ import {
  type PublicUser,
 } from "@module/user/helper.ts";
 
-import { getTokens } from "@openemr/utils.ts";
-import { getOpenEMRToken } from "@openemr/service.config.ts";
+import {
+ clearAccessToken,
+ getTokens,
+} from "@module/openemr/token.store.ts";
+import { getUserOAuthToken } from "@module/openemr/token.service.ts";
 import { roleSchema, type UserRole } from "@db/schema/role.ts";
 import { genderSchema } from "@shared/schemas/common.ts";
 import { hashPassword, verifyPassword } from "@shared/utils/password.ts";
@@ -29,7 +32,6 @@ import { toError } from "@shared/error/error.ts";
 import { isProd } from "@/env.ts";
 import type { Result } from "@shared/types.ts";
 import {
- clearAccessToken,
  consumePasswordResetToken,
  isIdle,
  issuePasswordResetToken,
@@ -126,7 +128,7 @@ class AuthService {
    if (existing) {
     return [null, APIError.conflict("A user with this email already exists")];
    }
-   const [provisioned, ex] = await OpenEMRService.provisionOpenEMR(input);
+   const [provisioned, ex] = await provisionOpenEMRUser(input);
    if (ex || !provisioned) {
     return [null, ex];
    }
@@ -210,7 +212,7 @@ class AuthService {
    const staleScopes =
     !!tokens?.refreshToken && !hasRequiredScopes(tokens.scope, role);
    if (tokens?.refreshToken && !staleScopes) {
-    const [accessToken, rErr] = await getOpenEMRToken(userId);
+    const [accessToken, rErr] = await getUserOAuthToken(userId);
     if (!rErr && accessToken) return;
     logger.warn(
      `OpenEMR refresh failed for user ${userId}: ${rErr?.message}; falling back to credentials`,
@@ -218,7 +220,7 @@ class AuthService {
    }
    const [credentials] = await getOpenEMRCredentials(userId);
    if (!credentials) return;
-   const [, err] = await OpenEMRService.connectWithCredentials(
+   const [, err] = await OpenEMRConnectionService.connectUserWithPasswordGrant(
     userId,
     credentials,
    );

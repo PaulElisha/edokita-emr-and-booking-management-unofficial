@@ -385,7 +385,7 @@ class EmrService {
  ): Promise<Result<StandardResource>> => {
   const client = getOpenEMRClient();
   try {
-   const created = await client.standardPost<StandardResource>(
+   const created = await client.standard.post<StandardResource>(
     "/api/observation",
     { ...buildObservationPayload(input), ...patientRef(patientId) },
    );
@@ -401,7 +401,7 @@ class EmrService {
  ): Promise<Result<StandardResource>> => {
   const client = getOpenEMRClient();
   try {
-   const updated = await client.standardPut<StandardResource>(
+   const updated = await client.standard.put<StandardResource>(
     `/api/observation/${observationId}`,
     buildObservationPayload(input),
    );
@@ -417,7 +417,7 @@ class EmrService {
  ): Promise<Result<StandardResource>> => {
   const client = getOpenEMRClient();
   try {
-   const deleted = await client.standardDelete<StandardResource>(
+   const deleted = await client.standard.delete<StandardResource>(
     `/api/observation/${observationId}`,
     { ...patientRef(patientId) },
    );
@@ -433,7 +433,7 @@ class EmrService {
  ): Promise<Result<FhirEncounter>> => {
   const client = getOpenEMRClient();
   try {
-   const bundle = await client.fhirSearch("Encounter", {
+   const bundle = await client.fhir.search("Encounter", {
     patient: patientId,
     _id: encounterId,
    });
@@ -453,7 +453,7 @@ class EmrService {
  ): Promise<Result<StandardResource>> => {
   const client = getOpenEMRClient();
   try {
-   const created = await client.standardPost<StandardResource>(
+   const created = await client.standard.post<StandardResource>(
     `/api/patient/${patientId}/encounter`,
     buildEncounterPayload(input),
    );
@@ -475,7 +475,7 @@ class EmrService {
     encounterId,
    );
    if (ee || !eid) return [null, ee];
-   const created = await client.standardPost<StandardResource>(
+   const created = await client.standard.post<StandardResource>(
     `/api/patient/${patientId}/encounter/${eid}/vital`,
     buildVitalsPayload(input),
    );
@@ -498,7 +498,7 @@ class EmrService {
     encounterId,
    );
    if (ee || !eid) return [null, ee];
-   const updated = await client.standardPut<StandardResource>(
+   const updated = await client.standard.put<StandardResource>(
     `/api/patient/${patientId}/encounter/${eid}/vital/${vitalId}`,
     buildVitalsPayload(input),
    );
@@ -723,7 +723,7 @@ class EmrService {
  ): Promise<T[]> => {
   const client = getOpenEMRClient();
   try {
-   return await client.standardGet<T>(path);
+   return await client.standard.get<T>(path);
   } catch (e) {
    if (e instanceof AppError && e.statusCode === HttpStatus.NOT_FOUND) {
     return [];
@@ -738,8 +738,8 @@ class EmrService {
  ): Promise<string | undefined> => {
   const client = getOpenEMRClient();
   try {
-   await client.standardGet(`/api/patient/${pid}/medical_problem`);
-   const meds = await client.standardGet<StandardResource>(
+   await client.standard.get(`/api/patient/${pid}/medical_problem`);
+   const meds = await client.standard.get<StandardResource>(
     `/api/patient/${pid}/medication`,
    );
    const match = meds.find((m) => String(m.id) === String(listId));
@@ -758,10 +758,10 @@ class EmrService {
   try {
    const result =
     method === "POST"
-     ? await client.standardPost<StandardResource>(path, body ?? {})
+     ? await client.standard.post<StandardResource>(path, body ?? {})
      : method === "PUT"
-       ? await client.standardPut<StandardResource>(path, body ?? {})
-       : await client.standardDelete<StandardResource>(path);
+       ? await client.standard.put<StandardResource>(path, body ?? {})
+       : await client.standard.delete<StandardResource>(path);
    return [result[0] ?? {}, null];
   } catch (e) {
    return [null, toError(e)];

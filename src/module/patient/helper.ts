@@ -19,7 +19,7 @@ export async function resolveEncounterEid(
  try {
   if (/^\d+$/.test(encounterUuid)) return [encounterUuid, null];
   if (!UUID_RE.test(encounterUuid)) return [encounterUuid, null];
-  const encounters = await client.standardGet<Record<string, unknown>>(
+  const encounters = await client.standard.get<Record<string, unknown>>(
    `/api/patient/${patientId}/encounter`,
   );
   const match = encounters.find((e) => e.euuid === encounterUuid);
