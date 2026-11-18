@@ -1,7 +1,8 @@
 import logger from "@app/logger.ts";
+import { isOpenEMRError } from "@e-dokita/openemr-client";
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import HttpStatus from "@enum/http.ts";
+import HttpStatus, { type HttpStatusCodeType } from "@enum/http.ts";
 import ErrorCode from "@enum/error-code.ts";
 import AppError from "@error/app-error.ts";
 
@@ -33,6 +34,25 @@ export function errorHandler(
     code: err.errorCode,
     status: err.statusCode,
     details: err.details,
+   },
+  });
+  return;
+ }
+
+ if (isOpenEMRError(err)) {
+  const status = (err.status ?? HttpStatus.BAD_GATEWAY) as HttpStatusCodeType;
+  const level = status >= 500 ? "error" : "warn";
+  logger[level](
+   { err, ...trace(req) },
+   `OPENEMR_API_ERROR (${status}): ${err.message}`,
+  );
+  res.status(status).json({
+   success: false,
+   error: {
+    message: err.message,
+    code: ErrorCode.OPENEMR_API_ERROR,
+    status,
+    details: err.body,
    },
   });
   return;

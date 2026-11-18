@@ -1,6 +1,18 @@
+import { isOpenEMRError } from "@e-dokita/openemr-client";
 import AppError from "./app-error.ts";
+import ErrorCode from "@enum/error-code.ts";
+import HttpStatus, { type HttpStatusCodeType } from "@enum/http.ts";
 
 export function toError(value: unknown, context?: string): Error {
+ if (isOpenEMRError(value)) {
+  return new AppError(
+   context ? `${context}: ${value.message}` : value.message,
+   (value.status ?? HttpStatus.BAD_GATEWAY) as HttpStatusCodeType,
+   ErrorCode.OPENEMR_API_ERROR,
+   value.body,
+   value,
+  );
+ }
  if (value instanceof AppError) {
   if (!context) return value;
   return new AppError(

@@ -11,7 +11,7 @@ import {
  createdResourceId,
  type OpenEMRCreateResult,
  type QueryValue,
-} from "../../config/openemr-client/client.ts";
+} from "@e-dokita/openemr-client";
 import APIError from "@error/APIError.ts";
 import { buildPatientResource } from "@module/patient/helper.ts";
 import {
@@ -58,7 +58,7 @@ class PatientService {
    if (query.gender) params.gender = query.gender;
    if (query.search) params._content = query.search;
 
-   const bundle = await client.fhirSearch("Patient", params);
+   const bundle = await client.fhir.search("Patient", params);
    let items = (bundle.entry ?? [])
     .map((e) => e.resource as FhirPatient)
     .filter((r) => r?.resourceType === "Patient")
@@ -75,7 +75,7 @@ class PatientService {
  ): Promise<Result<MappedPatient>> => {
   const client = getOpenEMRClient();
   try {
-   const patient = await client.fhirRead<FhirPatient>("Patient", id);
+   const patient = await client.fhir.read<FhirPatient>("Patient", id);
    return [mapPatient(patient), null];
   } catch (e) {
    return [null, toError(e)];
@@ -87,7 +87,7 @@ class PatientService {
  ): Promise<Result<MappedPatient>> => {
   const client = getOpenEMRClient();
   try {
-   const created = await client.fhirCreate<FhirPatient | OpenEMRCreateResult>(
+   const created = await client.fhir.create<FhirPatient | OpenEMRCreateResult>(
     "Patient",
     buildPatientResource(input),
    );
@@ -97,7 +97,7 @@ class PatientService {
    if (!id) {
     return [null, APIError.openEmr("OpenEMR did not return a patient id")];
    }
-   const patient = await client.fhirRead<FhirPatient>("Patient", id);
+   const patient = await client.fhir.read<FhirPatient>("Patient", id);
    return [mapPatient(patient), null];
   } catch (e) {
    return [null, toError(e)];
@@ -110,7 +110,7 @@ class PatientService {
  ): Promise<Result<MappedPatient>> => {
   const client = getOpenEMRClient();
   try {
-   const updated = await client.fhirUpdate<FhirPatient>(
+   const updated = await client.fhir.update<FhirPatient>(
     "Patient",
     id,
     buildPatientResource(input),

@@ -64,7 +64,7 @@ class PrescriptionService {
     patient_uuid: patientId,
     _count: query._count,
    };
-   const items = await client.standardGet<PrescriptionRecord>(
+   const items = await client.standard.get<PrescriptionRecord>(
     "/api/prescription",
     params,
    );
@@ -79,7 +79,7 @@ class PrescriptionService {
  ): Promise<Result<PrescriptionRecord>> => {
   const client = getOpenEMRClient();
   try {
-   const [item] = await client.standardGet<PrescriptionRecord>(
+   const [item] = await client.standard.get<PrescriptionRecord>(
     `/api/prescription/${id}`,
    );
    if (!item) return [null, APIError.notFound("Prescription not found")];
@@ -103,7 +103,7 @@ class PrescriptionService {
    const payload = buildPrescriptionPayload(input, pid);
    payload.provider_id = providerId;
 
-   const [created] = await client.standardPost<PrescriptionRecord>(
+   const [created] = await client.standard.post<PrescriptionRecord>(
     "/api/prescription",
     payload,
    );
@@ -119,7 +119,7 @@ class PrescriptionService {
  ): Promise<Result<PrescriptionRecord>> => {
   const client = getOpenEMRClient();
   try {
-   const [deleted] = await client.standardDelete<PrescriptionRecord>(
+   const [deleted] = await client.standard.delete<PrescriptionRecord>(
     `/api/prescription/${id}`,
     patientUuid ? { patient_uuid: patientUuid } : undefined,
    );

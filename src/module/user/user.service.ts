@@ -1,4 +1,4 @@
-import { getTokens } from "@openemr/utils.ts";
+import { getTokens } from "@module/openemr/token.store.ts";
 import type { Result } from "@shared/types.ts";
 import {
  findUserById,

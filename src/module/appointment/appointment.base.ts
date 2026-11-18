@@ -46,7 +46,7 @@ export class AppointmentBase {
  static async loadAppointment(id: string): Promise<Result<MappedAppointment>> {
   const client = getOpenEMRClient();
   try {
-   const resource = await client.fhirRead<FhirAppointment>("Appointment", id);
+   const resource = await client.fhir.read<FhirAppointment>("Appointment", id);
    return applyOverrideById(mapAppointment(resource));
   } catch (e) {
    return [null, toError(e)];
@@ -185,7 +185,7 @@ export class AppointmentBase {
  static async listCategories(): Promise<Result<AppointmentCategory[]>> {
   const client = getOpenEMRClient();
   try {
-   const bundle = await client.fhirSearch("ValueSet", {});
+   const bundle = await client.fhir.search("ValueSet", {});
    const entry = (bundle.entry ?? []).find(
     (e) =>
      e.resource?.resourceType === "ValueSet" &&

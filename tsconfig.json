@@ -21,6 +21,9 @@
       "@openemr/*": [
         "./src/config/openemr-client/*"
       ],
+      "@openemr-config/*": [
+        "./src/config/openemr/*"
+      ],
       "@db/*": [
         "./src/config/db/*"
       ],

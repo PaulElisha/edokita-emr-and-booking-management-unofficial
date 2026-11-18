@@ -183,7 +183,7 @@ export async function searchClinical(
  const client = getOpenEMRClient();
  try {
   const resourceType = CLINICAL_RESOURCES[kind];
-  const bundle = await client.fhirSearch(resourceType, {
+  const bundle = await client.fhir.search(resourceType, {
    patient: patientId,
    _count: 200,
   });
@@ -325,7 +325,7 @@ export async function searchObservations(
 ): Promise<Result<ObservationResult>> {
  const client = getOpenEMRClient();
  try {
-  const bundle = await client.fhirSearch("Observation", {
+  const bundle = await client.fhir.search("Observation", {
    patient: patientId,
    category,
    _count: 200,
@@ -399,7 +399,7 @@ export async function listObservations(
 ): Promise<Result<EmrObservationList>> {
  const client = getOpenEMRClient();
  try {
-  const rows = await client.standardGet<StandardResource>(
+  const rows = await client.standard.get<StandardResource>(
    "/api/observation",
    observationQuery(patientId, { category }),
   );
@@ -421,7 +421,7 @@ export async function getObservationResource(
 ): Promise<Result<EmrObservation>> {
  const client = getOpenEMRClient();
  try {
-  const rows = await client.standardGet<StandardResource>(
+  const rows = await client.standard.get<StandardResource>(
    `/api/observation/${observationId}`,
    observationQuery(patientId),
   );

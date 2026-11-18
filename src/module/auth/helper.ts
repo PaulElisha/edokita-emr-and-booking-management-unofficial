@@ -2,237 +2,16 @@
 
 import { db as defaultDb } from "@db/db.ts";
 import type { DbClient } from "@db/transaction.ts";
-import { openemrAuthStates, openemrTokens } from "@db/schema/openemr.ts";
 import { passwordResetTokens, refreshTokens } from "@db/schema/auth.ts";
 import APIError from "@error/APIError.ts";
 import type { Result } from "@shared/types.ts";
 import { toError } from "@shared/error/error.ts";
-import { decodeJwtPayload, signAppToken, type JwtPayload } from "@auth/jwt.ts";
+import { signJwt, type JwtPayload } from "@auth/jwt.ts";
 import type { PublicUser, User } from "@module/user/helper.ts";
-import {
- authorizationServer,
- getClientAuth,
- oauthClient,
- oauthOptions,
-} from "@auth/oauth.ts";
-import { and, eq, isNull, lt } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { isBefore, subDays } from "date-fns";
 import { createHash } from "node:crypto";
-import {
- ResponseBodyError,
- generateRandomState,
- genericTokenEndpointRequest,
- processGenericTokenEndpointResponse,
-} from "oauth4webapi";
-import type { HttpStatusCodeType } from "@enum/http.ts";
-
-export interface OpenEMRTokenSet {
- userId: string;
- accessToken: string;
- refreshToken: string | null;
- refreshExpiresAt: Date | null;
- expiresAt: Date;
- scope: string | null;
- subject: string | null;
- updatedAt: Date;
-}
-
-export type SaveTokenInput = Omit<OpenEMRTokenSet, "userId" | "updatedAt">;
-
-export interface PendingAuth {
- userId: string;
- verifier: string;
- nonce: string;
- createdAt: number;
-}
-
-const PENDING_TTL_MS = 10 * 60 * 1000;
-
-export interface TokenResponse {
- access_token?: string;
- refresh_token?: string;
- refresh_token_expires_in?: number;
- id_token?: string;
- expires_in?: number;
- scope?: string;
- error?: string;
- error_description?: string;
-}
-const SKEW_MS = 30_000;
-
-export async function tokenRequest(
- body: URLSearchParams,
-): Promise<Result<TokenResponse>> {
- try {
-  const grantType = body.get("grant_type") ?? "";
-  const params = new URLSearchParams(body);
-  params.delete("grant_type");
-  params.delete("client_id");
-  params.delete("client_secret");
-  const response = await genericTokenEndpointRequest(
-   authorizationServer,
-   oauthClient,
-   getClientAuth(),
-   grantType,
-   params,
-   oauthOptions,
-  );
-  const data = await processGenericTokenEndpointResponse(
-   authorizationServer,
-   oauthClient,
-   response,
-  );
-  return [
-   {
-    access_token: data.access_token,
-    refresh_token: data.refresh_token,
-    refresh_token_expires_in: data.refresh_token_expires_in as
-     | number
-     | undefined,
-    id_token: data.id_token,
-    expires_in: data.expires_in,
-    scope: data.scope,
-   },
-   null,
-  ];
- } catch (e) {
-  if (e instanceof ResponseBodyError) {
-   return [
-    null,
-    APIError.openEmr(
-     `OpenEMR token request failed: ${e.error_description || e.error}`,
-     e.status as HttpStatusCodeType,
-    ),
-   ];
-  }
-  return [null, toError(e)];
- }
-}
-
-export interface IdTokenClaims {
- subject: string | null;
- fhirUser: string | null;
-}
-
-export function decodeIdTokenClaims(idToken?: string): Result<IdTokenClaims> {
- const json = decodeJwtPayload(idToken ?? "");
- return [
-  {
-   subject: typeof json?.sub === "string" ? json.sub : null,
-   fhirUser: typeof json?.fhirUser === "string" ? json.fhirUser : null,
-  },
-  null,
- ];
-}
-
-function cleanScope(scope: string | null | undefined): string | null {
- if (!scope) return null;
- const cleaned = scope
-  .split(/\s+/)
-  .filter((s) => s && s !== "nonce" && !s.startsWith("site:"))
-  .join(" ");
- return cleaned.length > 0 ? cleaned : null;
-}
-
-const OPENEMR_REFRESH_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-
-function refreshTtlMs(expiresIn?: number): number {
- return expiresIn && expiresIn > 0 ? expiresIn * 1000 : OPENEMR_REFRESH_TTL_MS;
-}
-
-export function toTokenSet(
- data: TokenResponse,
- previous?: Pick<OpenEMRTokenSet, "refreshToken" | "refreshExpiresAt">,
-): Result<SaveTokenInput> {
- const [claims, err] = decodeIdTokenClaims(data.id_token);
- if (err || !claims) {
-  return [null, err];
- }
- const ttlMs = (data.expires_in ?? 3600) * 1000;
- const rotated = typeof data.refresh_token === "string";
- const refreshToken = data.refresh_token ?? previous?.refreshToken ?? null;
- const refreshExpiresAt = !refreshToken
-  ? null
-  : rotated
-    ? new Date(Date.now() + refreshTtlMs(data.refresh_token_expires_in))
-    : (previous?.refreshExpiresAt ?? new Date(Date.now() + refreshTtlMs()));
- return [
-  {
-   accessToken: data.access_token as string,
-   refreshToken,
-   refreshExpiresAt,
-   expiresAt: new Date(Date.now() + ttlMs - SKEW_MS),
-   scope: cleanScope(data.scope),
-   subject: claims.subject,
-  },
-  null,
- ];
-}
-
-export async function clearAccessToken(
- userId: string,
- db: DbClient = defaultDb,
-): Promise<Result<void>> {
- try {
-  await db
-   .update(openemrTokens)
-   .set({ accessToken: "", expiresAt: new Date() })
-   .where(eq(openemrTokens.userId, userId));
-  return [undefined, null];
- } catch (e) {
-  return [null, toError(e)];
- }
-}
-
-export async function savePending(
- state: string,
- pending: PendingAuth,
-): Promise<Result<void>> {
- try {
-  await defaultDb
-   .delete(openemrAuthStates)
-   .where(
-    lt(openemrAuthStates.createdAt, new Date(Date.now() - PENDING_TTL_MS)),
-   );
-
-  const values = {
-   userId: pending.userId,
-   verifier: pending.verifier,
-   nonce: pending.nonce,
-   createdAt: new Date(pending.createdAt),
-  };
-  await defaultDb
-   .insert(openemrAuthStates)
-   .values({ state, ...values })
-   .onConflictDoUpdate({ target: openemrAuthStates.state, set: values });
-  return [undefined, null];
- } catch (e) {
-  return [null, toError(e)];
- }
-}
-
-export async function takePending(state: string): Promise<Result<PendingAuth>> {
- try {
-  const [row] = await defaultDb
-   .delete(openemrAuthStates)
-   .where(eq(openemrAuthStates.state, state))
-   .returning();
-  if (!row) {
-   return [null, APIError.badRequest("Invalid or expired authorization state")];
-  }
-  return [
-   {
-    userId: row.userId,
-    verifier: row.verifier,
-    nonce: row.nonce,
-    createdAt: row.createdAt.getTime(),
-   },
-   null,
-  ];
- } catch (e) {
-  return [null, toError(e)];
- }
-}
+import { generateRandomState } from "oauth4webapi";
 
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
@@ -266,7 +45,7 @@ export async function issueSession(
  user: PublicUser | User,
  db: DbClient = defaultDb,
 ): Promise<Result<AuthResult>> {
- const token = await signAppToken({
+ const token = await signJwt({
   userId: user.id,
   role: user.role,
   email: user.email,

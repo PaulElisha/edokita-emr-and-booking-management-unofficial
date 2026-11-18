@@ -11,7 +11,7 @@ import {
  createdResourceId,
  type OpenEMRCreateResult,
  type QueryValue,
-} from "../../config/openemr-client/client.ts";
+} from "@e-dokita/openemr-client";
 import APIError from "@error/APIError.ts";
 import {
  applyPractitionerProfile,
@@ -79,7 +79,7 @@ class DoctorService {
    if (query.active !== undefined) params.active = query.active === "true";
    if (query.search) params._content = query.search;
 
-   const bundle = await client.fhirSearch("Practitioner", params);
+   const bundle = await client.fhir.search("Practitioner", params);
    const profiles = await fetchPractitionerProfiles();
    const items = (bundle.entry ?? [])
     .map((e) => e.resource as FhirPractitioner)
@@ -98,7 +98,7 @@ class DoctorService {
  ): Promise<Result<MappedPractitioner>> => {
   const client = getOpenEMRClient();
   try {
-   const doctor = await client.fhirRead<FhirPractitioner>("Practitioner", id);
+   const doctor = await client.fhir.read<FhirPractitioner>("Practitioner", id);
    const profiles = await fetchPractitionerProfiles();
    return [applyPractitionerProfile(mapPractitioner(doctor), profiles), null];
   } catch (e) {
@@ -111,7 +111,7 @@ class DoctorService {
  ): Promise<Result<MappedPractitioner>> => {
   const client = getOpenEMRClient();
   try {
-   const created = await client.fhirCreate<
+   const created = await client.fhir.create<
     FhirPractitioner | OpenEMRCreateResult
    >("Practitioner", buildDoctorResource(input));
    const profiles = await fetchPractitionerProfiles();
@@ -123,7 +123,7 @@ class DoctorService {
    if (!id) {
     return [null, APIError.openEmr("OpenEMR did not return a practitioner id")];
    }
-   const practitioner = await client.fhirRead<FhirPractitioner>(
+   const practitioner = await client.fhir.read<FhirPractitioner>(
     "Practitioner",
     id,
    );
@@ -142,7 +142,7 @@ class DoctorService {
  ): Promise<Result<MappedPractitioner>> => {
   const client = getOpenEMRClient();
   try {
-   const updated = await client.fhirUpdate<FhirPractitioner>(
+   const updated = await client.fhir.update<FhirPractitioner>(
     "Practitioner",
     id,
     buildDoctorResource(input),
@@ -165,7 +165,7 @@ class DoctorService {
 
    const bundles = await Promise.all(
     chunk(ids, PATIENT_ID_CHUNK).map((group) =>
-     client.fhirSearch("Patient", {
+     client.fhir.search("Patient", {
       _id: group.join(","),
       _count: group.length,
      }),

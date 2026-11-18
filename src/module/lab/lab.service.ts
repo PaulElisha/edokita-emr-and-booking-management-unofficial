@@ -93,7 +93,7 @@ class LabService {
     ? undefined
     : (query.doctorId ?? user.openemr.practitionerId);
 
-   let items = await client.standardGet<LabRecord>("/api/lab_order", params);
+   let items = await client.standard.get<LabRecord>("/api/lab_order", params);
    if (providerUuid) {
     items = items.filter((o) => asString(o.provider_uuid) === providerUuid);
    }
@@ -121,7 +121,7 @@ class LabService {
    set("order_priority", input.orderPriority);
    set("patient_instructions", input.patientInstructions);
 
-   const [created] = await client.standardPost<LabRecord>(
+   const [created] = await client.standard.post<LabRecord>(
     "/api/lab_order",
     payload,
    );
@@ -161,7 +161,7 @@ class LabService {
     ];
    }
 
-   const items = await client.standardGet<LabRecord>("/api/lab_result", params);
+   const items = await client.standard.get<LabRecord>("/api/lab_result", params);
    return [{ total: items.length, items }, null];
   } catch (e) {
    return [null, toError(e)];
@@ -177,7 +177,7 @@ class LabService {
    const params: Record<string, string | number> = { result_uuid: resultId };
    const pid = user.openemr.patientPid ?? user.openemr.patientId;
    if (pid) params.patient_id = pid;
-   const [item] = await client.standardGet<LabRecord>(
+   const [item] = await client.standard.get<LabRecord>(
     "/api/lab_result",
     params,
    );
@@ -213,7 +213,7 @@ class LabService {
    set("date_report", input.dateReport);
    set("specimen_num", input.specimenNum);
 
-   const [created] = await client.standardPost<LabRecord>(
+   const [created] = await client.standard.post<LabRecord>(
     "/api/lab_result",
     payload,
    );
