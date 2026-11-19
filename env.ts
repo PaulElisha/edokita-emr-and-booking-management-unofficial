@@ -33,11 +33,12 @@ const EnvSchema = z.object({
 
  OPENEMR_URL: z.string(),
  OPENEMR_CLIENT_ID: z.string(),
- OPENEMR_USERNAME: z.string(),
- OPENEMR_PASSWORD: z.string(),
+ OPENEMR_CLIENT_SECRET: z.string().default(""),
+ OPENEMR_DEFAULT_SITE: z.string().default("default"),
+ OPENEMR_USERNAME: z.string().default(""),
+ OPENEMR_PASSWORD: z.string().default(""),
  OPENEMR_ACCESS_TOKEN: z.string().default(""),
 
- OPENEMR_CLIENT_SECRET: z.string().default(""),
  OPENEMR_REDIRECT_URI: z
   .string()
   .default("http://localhost:8000/api/openemr/callback"),
@@ -94,13 +95,19 @@ try {
 const withoutTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 const openemrUrl = withoutTrailingSlash(Env.OPENEMR_URL);
 
+const defaultSite = Env.OPENEMR_DEFAULT_SITE;
+
 const OpenEMR = {
  url: openemrUrl,
- issuer: `${openemrUrl}/oauth2/default`,
- oauthUrl: `${openemrUrl}/oauth2/default/token`,
- authorizeUrl: `${openemrUrl}/oauth2/default/authorize`,
- apiBase: `${openemrUrl}/apis/default`,
- fhirBase: `${openemrUrl}/apis/default/fhir`,
+ defaultSite,
+ issuer: `${openemrUrl}/oauth2/${defaultSite}`,
+ oauthUrl: `${openemrUrl}/oauth2/${defaultSite}/token`,
+ authorizeUrl: `${openemrUrl}/oauth2/${defaultSite}/authorize`,
+ apiBase: `${openemrUrl}/apis/${defaultSite}`,
+ fhirBase: `${openemrUrl}/apis/${defaultSite}/fhir`,
+ tokenUrl: (site: string) => `${openemrUrl}/oauth2/${site}/token`,
+ apiBaseForSite: (site: string) => `${openemrUrl}/apis/${site}`,
+ fhirBaseForSite: (site: string) => `${openemrUrl}/apis/${site}/fhir`,
  clientId: Env.OPENEMR_CLIENT_ID,
  clientSecret: Env.OPENEMR_CLIENT_SECRET,
  redirectUri: Env.OPENEMR_REDIRECT_URI,

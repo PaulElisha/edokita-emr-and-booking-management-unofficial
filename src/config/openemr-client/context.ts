@@ -4,18 +4,30 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import APIError from "@error/APIError.ts";
 import type { OpenEMRClient } from "@e-dokita/openemr-client";
 
-const storage = new AsyncLocalStorage<OpenEMRClient>();
+export interface OpenEMRRequestContext {
+ client: OpenEMRClient;
+ site: string;
+}
 
-export function runWithOpenEMR<T>(client: OpenEMRClient, fn: () => T): T {
- return storage.run(client, fn);
+const storage = new AsyncLocalStorage<OpenEMRRequestContext>();
+
+export function runWithOpenEMR<T>(
+ ctx: OpenEMRRequestContext,
+ fn: () => T,
+): T {
+ return storage.run(ctx, fn);
+}
+
+export function getOpenEMRContext(): OpenEMRRequestContext {
+ const ctx = storage.getStore();
+ if (!ctx) {
+  throw APIError.internalServer(
+   "OpenEMR context is not available in this request",
+  );
+ }
+ return ctx;
 }
 
 export function getOpenEMRClient(): OpenEMRClient {
- const client = storage.getStore();
- if (!client) {
-  throw APIError.internalServer(
-   "OpenEMR client is not available in this context",
-  );
- }
- return client;
+ return getOpenEMRContext().client;
 }

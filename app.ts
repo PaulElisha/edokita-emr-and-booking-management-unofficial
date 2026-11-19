@@ -1,6 +1,7 @@
 /** @format */
 
 import { Env } from "@/env.ts";
+import { getPublicJwks } from "@auth/jwt.ts";
 import logger from "@app/logger.ts";
 import { errorHandler } from "@middleware/error-handler.ts";
 import adminRouter from "@module/admin/admin.route.ts";
@@ -65,6 +66,11 @@ class App {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
    });
+  });
+
+  this.app.get("/.well-known/jwks.json", async (_req, res) => {
+   res.setHeader("Cache-Control", "public, max-age=3600");
+   res.json(await getPublicJwks());
   });
 
   this.app.use("/api/system", systemRouter);

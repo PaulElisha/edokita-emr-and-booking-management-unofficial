@@ -4,28 +4,20 @@ import APIError from "@error/APIError.ts";
 import logger from "@app/logger.ts";
 import { Transactional } from "@db/transaction.ts";
 import { provisionOpenEMRUser } from "@module/openemr/provision.service.ts";
-import OpenEMRConnectionService from "@module/openemr/connection.service.ts";
-import { ROLE_SCOPES } from "@openemr-config/user.config.ts";
 import {
  bumpSessionEpoch,
  createUser,
  findUserByEmail,
  findUserById,
  findUserByIdWithPassword,
- getOpenEMRCredentials,
- saveOpenEMRCredentials,
  updatePasswordHash,
- type OpenEMRCredentials,
  type OpenEMRProvision,
  type PublicUser,
 } from "@module/user/helper.ts";
 
-import {
- clearAccessToken,
- getTokens,
-} from "@module/openemr/token.store.ts";
+import { clearAccessToken } from "@module/openemr/token.store.ts";
 import { getUserOAuthToken } from "@module/openemr/token.service.ts";
-import { roleSchema, type UserRole } from "@db/schema/role.ts";
+import { roleSchema } from "@db/schema/role.ts";
 import { genderSchema } from "@shared/schemas/common.ts";
 import { hashPassword, verifyPassword } from "@shared/utils/password.ts";
 import { toError } from "@shared/error/error.ts";
@@ -108,19 +100,6 @@ interface LogoutResult {
  success: true;
 }
 
-function hasRequiredScopes(
- granted: string | null,
- role: UserRole,
-): boolean {
- const required = ROLE_SCOPES[role];
- if (!required) return true;
- const have = new Set((granted ?? "").split(/\s+/).filter(Boolean));
- return required
-  .split(/\s+/)
-  .filter(Boolean)
-  .every((scope) => have.has(scope));
-}
-
 class AuthService {
  register = async (input: RegisterInput): Promise<Result<AuthResult>> => {
   try {
@@ -140,8 +119,8 @@ class AuthService {
     input,
     provisioned.link,
     passwordHash,
-    provisioned.credentials,
    );
+   await this.autoConnectOpenEMR(auth.user);
    return [auth, null];
   } catch (e) {
    return [null, toError(e)];
@@ -153,7 +132,6 @@ class AuthService {
   input: RegisterInput,
   link: OpenEMRProvision,
   passwordHash: string,
-  credentials?: OpenEMRCredentials,
  ): Promise<AuthResult> {
   const [user, err] = await createUser({
    email: input.email,
@@ -166,14 +144,6 @@ class AuthService {
   });
   if (err || !user) {
    throw err ?? APIError.internalServer("Failed to create user");
-  }
-  if (credentials) {
-   const [, credErr] = await saveOpenEMRCredentials(user.id, credentials);
-   if (credErr) {
-    logger.warn(
-     `Failed to store OpenEMR credentials for ${user.email}: ${credErr.message}`,
-    );
-   }
   }
   const [issued, authErr] = await issueSession(user);
   if (authErr || !issued) {
@@ -194,7 +164,7 @@ class AuthService {
    if (!valid) {
     return [null, APIError.unauthorized("Invalid email or password")];
    }
-   await this.autoConnectOpenEMR(user.id, user.role);
+   await this.autoConnectOpenEMR(user);
    const [auth, authErr] = await issueSession(user);
    if (authErr || !auth) return [null, authErr];
    return [auth, null];
@@ -203,35 +173,18 @@ class AuthService {
   }
  };
 
- private autoConnectOpenEMR = async (
-  userId: string,
-  role: UserRole,
- ): Promise<void> => {
+ private autoConnectOpenEMR = async (user: PublicUser): Promise<void> => {
+  if (user.role === "patient") return;
   try {
-   const [tokens] = await getTokens(userId);
-   const staleScopes =
-    !!tokens?.refreshToken && !hasRequiredScopes(tokens.scope, role);
-   if (tokens?.refreshToken && !staleScopes) {
-    const [accessToken, rErr] = await getUserOAuthToken(userId);
-    if (!rErr && accessToken) return;
-    logger.warn(
-     `OpenEMR refresh failed for user ${userId}: ${rErr?.message}; falling back to credentials`,
-    );
-   }
-   const [credentials] = await getOpenEMRCredentials(userId);
-   if (!credentials) return;
-   const [, err] = await OpenEMRConnectionService.connectUserWithPasswordGrant(
-    userId,
-    credentials,
-   );
+   const [, err] = await getUserOAuthToken(user.id);
    if (err) {
     logger.warn(
-     `OpenEMR auto-connect failed for user ${userId}: ${err.message}`,
+     `OpenEMR token exchange failed for ${user.id}: ${err.message}`,
     );
    }
   } catch (e) {
    logger.warn(
-    `OpenEMR auto-connect error for user ${userId}: ${toError(e).message}`,
+    `OpenEMR auto-connect error for ${user.id}: ${toError(e).message}`,
    );
   }
  };
@@ -302,10 +255,7 @@ class AuthService {
  ): Promise<void> {
   const [, uerr] = await updatePasswordHash(userId, hash);
   if (uerr) throw uerr;
-  const [, rerr] = await revokeUserRefreshTokens(userId);
-  if (rerr) throw rerr;
-  const [, eerr] = await bumpSessionEpoch(userId);
-  if (eerr) throw eerr;
+  await this.invalidateAllSessions(userId);
  }
 
  forgotPassword = async (
@@ -352,10 +302,7 @@ class AuthService {
   }
   const [, uerr] = await updatePasswordHash(userId, hash);
   if (uerr) throw uerr;
-  const [, rerr] = await revokeUserRefreshTokens(userId);
-  if (rerr) throw rerr;
-  const [, eerr] = await bumpSessionEpoch(userId);
-  if (eerr) throw eerr;
+  await this.invalidateAllSessions(userId);
  }
 
  async logout(userId: string): Promise<Result<LogoutResult>> {
@@ -369,12 +316,16 @@ class AuthService {
 
  @Transactional()
  private async revokeSession(userId: string): Promise<void> {
+  await this.invalidateAllSessions(userId);
+ }
+
+ private async invalidateAllSessions(userId: string): Promise<void> {
   const [, rerr] = await revokeUserRefreshTokens(userId);
   if (rerr) throw rerr;
   const [, eerr] = await bumpSessionEpoch(userId);
   if (eerr) throw eerr;
-  const [, err] = await clearAccessToken(userId);
-  if (err) throw err;
+  const [, cerr] = await clearAccessToken(userId);
+  if (cerr) throw cerr;
  }
 }
 

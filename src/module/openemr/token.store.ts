@@ -11,37 +11,43 @@ import { eq } from "drizzle-orm";
 export interface OpenEMRTokenSet {
  userId: string;
  accessToken: string;
- refreshToken: string | null;
- refreshExpiresAt: Date | null;
  expiresAt: Date;
  scope: string | null;
- subject: string | null;
+ site: string;
  updatedAt: Date;
 }
 
 export type SaveTokenInput = Omit<OpenEMRTokenSet, "userId" | "updatedAt">;
 
-export async function getTokens(
+export async function findTokens(
  userId: string,
-): Promise<Result<OpenEMRTokenSet>> {
+): Promise<Result<OpenEMRTokenSet | null>> {
  try {
   const [row] = await db
    .select()
    .from(openemrTokens)
    .where(eq(openemrTokens.userId, userId))
    .limit(1);
-  if (!row) {
-   return [
-    null,
-    APIError.unauthorized(
-     "Your OpenEMR account is not connected. Connect it to continue.",
-    ),
-   ];
-  }
-  return [row, null];
+  return [row ?? null, null];
  } catch (e) {
   return [null, toError(e)];
  }
+}
+
+export async function getTokens(
+ userId: string,
+): Promise<Result<OpenEMRTokenSet>> {
+ const [row, err] = await findTokens(userId);
+ if (err) return [null, err];
+ if (!row) {
+  return [
+   null,
+   APIError.unauthorized(
+    "OpenEMR session is not available. Please log in again.",
+   ),
+  ];
+ }
+ return [row, null];
 }
 
 export async function saveTokens(
@@ -52,11 +58,9 @@ export async function saveTokens(
  try {
   const values = {
    accessToken: tokens.accessToken,
-   refreshToken: tokens.refreshToken,
-   refreshExpiresAt: tokens.refreshExpiresAt,
    expiresAt: tokens.expiresAt,
    scope: tokens.scope,
-   subject: tokens.subject,
+   site: tokens.site,
    updatedAt: new Date(),
   };
   await client
@@ -74,10 +78,7 @@ export async function clearAccessToken(
  client: DbClient = db,
 ): Promise<Result<void>> {
  try {
-  await client
-   .update(openemrTokens)
-   .set({ accessToken: "", expiresAt: new Date() })
-   .where(eq(openemrTokens.userId, userId));
+  await client.delete(openemrTokens).where(eq(openemrTokens.userId, userId));
   return [undefined, null];
  } catch (e) {
   return [null, toError(e)];

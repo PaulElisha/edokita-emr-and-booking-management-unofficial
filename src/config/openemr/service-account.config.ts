@@ -1,12 +1,32 @@
 /** @format */
 
-// The service account is used for provisioning, system lookups, and
-// patient-facing routes where OpenEMR patient-context writes are unsupported.
-export const SERVICE_ACCOUNT_GRANT = "password" as const;
+// Preferred: the private_key_jwt client_credentials grant (system/* scopes).
+// OpenEMR only exposes read-only system scopes (no system/*.write) and the
+// Standard API rejects system-role tokens, so this grant is for FHIR reads.
+// Writes and /api/* routes still require a user-scoped token from the legacy
+// password grant until the oidc-broker token-exchange endpoint mints one.
+export const SERVICE_ACCOUNT_GRANT = "client_credentials" as const;
 
-export const SERVICE_ACCOUNT_USER_ROLE = "users" as const;
+export const CLIENT_ASSERTION_TYPE =
+ "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" as const;
 
 export const SERVICE_ACCOUNT_SCOPE = [
+ "api:fhir",
+ "api:oemr",
+ "system/Patient.read",
+ "system/Observation.read",
+ "system/Condition.read",
+ "system/MedicationRequest.read",
+ "system/AllergyIntolerance.read",
+ "system/Immunization.read",
+ "system/Procedure.read",
+ "system/Encounter.read",
+ "system/Practitioner.read",
+ "system/Appointment.read",
+ "system/ValueSet.read",
+].join(" ");
+
+export const SERVICE_ACCOUNT_PASSWORD_SCOPE = [
  "openid",
  "api:fhir",
  "api:oemr",
@@ -37,4 +57,6 @@ export const SERVICE_ACCOUNT_SCOPE = [
  "user/lab_order.crus",
  "user/lab_result.crus",
  "user/observation.cruds",
+ "user/provision-staff.c",
+ "user/token-exchange.c",
 ].join(" ");

@@ -5,14 +5,18 @@ import {
  OpenEMRClient,
  type AccessTokenProvider,
 } from "@e-dokita/openemr-client";
-import { getOpenEMRClient } from "@openemr/context.ts";
+import {
+ getOpenEMRClient,
+ getOpenEMRContext,
+ runWithOpenEMR,
+} from "@openemr/context.ts";
 import APIError from "@shared/error/APIError.ts";
 import { getServiceAccountToken, getUserOAuthToken } from "./token.service.ts";
 
 export type OpenEMRActor =
- | { kind: "service" }
- | { kind: "staff"; userId: string }
- | { kind: "patient"; userId: string };
+ | { kind: "service"; site?: string }
+ | { kind: "staff"; userId: string; site?: string }
+ | { kind: "patient"; userId: string; site?: string };
 
 function userTokenProvider(userId: string): AccessTokenProvider {
  return async (force = false) => {
@@ -21,7 +25,7 @@ function userTokenProvider(userId: string): AccessTokenProvider {
    throw (
     err ??
     APIError.unauthorized(
-     "OpenEMR session is not available. Reconnect your account.",
+     "OpenEMR clinical session expired or unavailable. Please log in again.",
     )
    );
   }
@@ -29,22 +33,41 @@ function userTokenProvider(userId: string): AccessTokenProvider {
  };
 }
 
+function serviceTokenProvider(site: string): AccessTokenProvider {
+ return (force = false) => getServiceAccountToken(site, force);
+}
+
 export function createOpenEMRClient(actor: OpenEMRActor): OpenEMRClient {
+ const site = actor.site ?? OpenEMR.defaultSite;
+
  // Patient routes run with the service account because OpenEMR does not
  // support patient-context writes. Staff routes use the connected user token.
  const tokenProvider =
   actor.kind === "staff"
    ? userTokenProvider(actor.userId)
-   : getServiceAccountToken;
+   : serviceTokenProvider(site);
 
  return new OpenEMRClient({
-  baseUrl: OpenEMR.apiBase,
+  baseUrl: OpenEMR.apiBaseForSite(site),
   tokenProvider,
  });
 }
 
-// Background/import-anywhere client that does not depend on a request.
-export const serviceAccountClient = createOpenEMRClient({ kind: "service" });
+// Background/import-anywhere client bound to the default tenant.
+export const serviceAccountClient = createOpenEMRClient({
+ kind: "service",
+ site: OpenEMR.defaultSite,
+});
+
+// Re-binds the current tenant context to the service account. Useful for
+// helpers that must bypass the logged-in user's token (e.g. directory lookups).
+export function runWithServiceAccount<T>(fn: () => T): T {
+ const ctx = getOpenEMRContext();
+ return runWithOpenEMR(
+  { client: createOpenEMRClient({ kind: "service", site: ctx.site }), site: ctx.site },
+  fn,
+ );
+}
 
 // Request-scoped facade: import this anywhere inside a route and it resolves
 // the actor bound by the withOpenEMR middleware.

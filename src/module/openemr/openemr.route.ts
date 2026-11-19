@@ -13,8 +13,6 @@ class OpenEMRRouter {
  }
 
  initializeRoutes() {
-  this.router.get("/authorize", authenticate, validate(authUserSchema, "user"), OpenEMRController.authorize);
-  this.router.get("/callback", OpenEMRController.handleCallback);
   this.router.post("/refresh", authenticate, validate(authUserSchema, "user"), OpenEMRController.refresh);
   this.router.get("/ping", authenticate, validate(authUserSchema, "user"), withOpenEMR, OpenEMRController.ping);
  }
