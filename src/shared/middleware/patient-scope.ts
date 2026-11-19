@@ -1,6 +1,6 @@
 /** @format */
 
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { NextFunction, Request, Response } from "express";
 
 type PatientScopeSource = "body" | "query" | "params";

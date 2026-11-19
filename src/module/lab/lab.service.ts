@@ -3,22 +3,22 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { z } from "zod";
+import { Transactional } from "@db/transaction.ts";
 import type { PublicUser } from "@module/user/helper.ts";
 import {
  findUserByPatientId,
  findUserByPractitionerId,
 } from "@module/user/helper.ts";
 import { recordEmrAuthor, recordEmrAuthors } from "@module/emr/helper.ts";
-import { notify } from "@module/notification/notification.service.ts";
-import APIError from "@error/APIError.ts";
+import { notify } from "@module/notification/helper.ts";
+import * as APIError from "@error/APIError.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
-import { setDefined } from "@shared/utils/object.ts";
+import asError from "@shared/error/as-error.ts";
+import { setDefined } from "@shared/util/object.ts";
+import { patientRef } from "@shared/util/openemr.ts";
+import { asString } from "@shared/util/string.ts";
 
 type LabRecord = Record<string, unknown>;
-
-const asString = (v: unknown): string | undefined =>
- typeof v === "string" && v ? v : undefined;
 
 export const labOrderListQuerySchema = z.object({
  patientId: z.string().optional(),
@@ -83,10 +83,9 @@ class LabService {
  ): Promise<Result<LabListResult>> => {
   const client = getOpenEMRClient();
   try {
-   const params: Record<string, string | number> = {};
    const pid =
     user.openemr.patientPid ?? user.openemr.patientId ?? query.patientId;
-   if (pid) params.patient_id = pid;
+   const params: Record<string, string | number> = patientRef(pid);
    if (query.status) params.status = query.status;
 
    const providerUuid = user.openemr.patientId
@@ -99,19 +98,20 @@ class LabService {
    }
    return [{ total: items.length, items }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
- createOrder = async (
+ @Transactional()
+ async createOrder(
   input: CreateLabOrderInput,
   user: PublicUser,
- ): Promise<Result<LabRecord>> => {
+ ): Promise<Result<LabRecord>> {
   const client = getOpenEMRClient();
   try {
    const pid = user.openemr.patientPid ?? input.patientId;
 
-   const payload: Record<string, unknown> = { patient_id: Number(pid) };
+   const payload: Record<string, unknown> = { ...patientRef(pid) };
    const set = setDefined(payload);
    set("order_code", input.orderCode);
    set("order_name", input.orderName);
@@ -133,9 +133,9 @@ class LabService {
    }
    return [order, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
  listResults = async (
   query: LabResultListQuery,
@@ -147,14 +147,19 @@ class LabService {
    if (query.orderId) params.order_id = query.orderId;
    const pid =
     user.openemr.patientPid ?? user.openemr.patientId ?? query.patientId;
-   if (pid) params.patient_id = pid;
+   Object.assign(params, patientRef(pid));
 
    const providerUuid = user.openemr.patientId
     ? undefined
     : (query.doctorId ?? user.openemr.practitionerId);
    if (providerUuid) params.provider_uuid = providerUuid;
 
-   if (!params.order_id && !params.patient_id && !params.provider_uuid) {
+   if (
+    !params.order_id &&
+    !params.patient_id &&
+    !params.patient_uuid &&
+    !params.provider_uuid
+   ) {
     return [
      null,
      APIError.badRequest("orderId, patientId or doctorId is required"),
@@ -164,7 +169,7 @@ class LabService {
    const items = await client.standard.get<LabRecord>("/api/lab_result", params);
    return [{ total: items.length, items }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -176,7 +181,7 @@ class LabService {
   try {
    const params: Record<string, string | number> = { result_uuid: resultId };
    const pid = user.openemr.patientPid ?? user.openemr.patientId;
-   if (pid) params.patient_id = pid;
+   Object.assign(params, patientRef(pid));
    const [item] = await client.standard.get<LabRecord>(
     "/api/lab_result",
     params,
@@ -184,14 +189,15 @@ class LabService {
    if (!item) return [null, APIError.notFound("Lab result not found")];
    return [item, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
- createResult = async (
+ @Transactional()
+ async createResult(
   input: CreateLabResultInput,
   user: PublicUser,
- ): Promise<Result<LabRecord>> => {
+ ): Promise<Result<LabRecord>> {
   const client = getOpenEMRClient();
   try {
    const payload: Record<string, unknown> = {
@@ -255,9 +261,9 @@ class LabService {
    }
    return [report, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 }
 
 export default new LabService();

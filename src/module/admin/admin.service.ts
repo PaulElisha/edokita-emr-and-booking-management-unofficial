@@ -5,7 +5,7 @@ import { getOpenEMRClient } from "@openemr/context.ts";
 import { countResources } from "@module/admin/helper.ts";
 import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 
 interface AdminStats {
  patients: number;
@@ -65,7 +65,7 @@ class AdminService {
    const users = await listOpenEMRUsers();
    return [users as unknown as AdminUser[], null];
   } catch (e) {
-   return [null, toError(e, "listOpenEMRUsers")];
+   return [null, asError(e, "listOpenEMRUsers")];
   }
  };
 
@@ -76,7 +76,7 @@ class AdminService {
    const facilities = await client.standard.get<AdminFacility>("/api/facility");
    return [facilities, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 }

@@ -1,6 +1,6 @@
 /** @format */
 
-import AsyncHandler from "@middleware/async-handler.ts";
+import asyncHandler from "@shared/util/async-handler.ts";
 import AuthService, {
  type ChangePasswordInput,
  type ForgotPasswordInput,
@@ -15,7 +15,7 @@ import type { AuthRequest } from "@shared/http.ts";
 import type { Request, Response } from "express";
 
 class AuthController {
- register = AsyncHandler(
+ register = asyncHandler(
   async (req: Request<unknown, unknown, RegisterInput>, res: Response) => {
    const [data, err] = await AuthService.register(req.body);
    if (err) throw err;
@@ -23,7 +23,7 @@ class AuthController {
   },
  );
 
- login = AsyncHandler(
+ login = asyncHandler(
   async (req: Request<unknown, unknown, LoginInput>, res: Response) => {
    const [data, err] = await AuthService.login(req.body);
    if (err) throw err;
@@ -31,13 +31,13 @@ class AuthController {
   },
  );
 
- logout = AsyncHandler(async (req: AuthRequest, res: Response) => {
+ logout = asyncHandler(async (req: AuthRequest, res: Response) => {
   const [data, err] = await AuthService.logout(requireUserId(req));
   if (err) throw err;
   res.json(data);
  });
 
- refresh = AsyncHandler(
+ refresh = asyncHandler(
   async (req: Request<unknown, unknown, RefreshTokenInput>, res: Response) => {
    const [data, err] = await AuthService.refresh(req.body);
    if (err) throw err;
@@ -45,7 +45,7 @@ class AuthController {
   },
  );
 
- changePassword = AsyncHandler(
+ changePassword = asyncHandler(
   async (
    req: AuthRequest<unknown, unknown, ChangePasswordInput>,
    res: Response,
@@ -59,7 +59,7 @@ class AuthController {
   },
  );
 
- forgotPassword = AsyncHandler(
+ forgotPassword = asyncHandler(
   async (
    req: Request<unknown, unknown, ForgotPasswordInput>,
    res: Response,
@@ -70,7 +70,7 @@ class AuthController {
   },
  );
 
- resetPassword = AsyncHandler(
+ resetPassword = asyncHandler(
   async (req: Request<unknown, unknown, ResetPasswordInput>, res: Response) => {
    const [data, err] = await AuthService.resetPassword(req.body);
    if (err) throw err;

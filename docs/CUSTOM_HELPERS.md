@@ -4,19 +4,25 @@ Each hand-written helper below was removed from `src/` when the corresponding
 library was adopted. The original implementation is preserved here for
 reference, paired with the package and the exact call that replaced it.
 
+> **Historical document.** This is not the current OpenEMR authentication guide.
+> The current implementation is a server-to-server OIDC broker; see
+> [`OPENEMR.md`](./OPENEMR.md). Some paths and flows below (`pkce.ts`,
+> `openemr-auth.ts`, stored OpenEMR credentials, Authorization Code redirects)
+> refer to removed code and are preserved only as historical context.
+
 | # | Helper | Was in | Replaced by | Package |
 |---|---|---|---|---|
 | 1 | PKCE / OIDC values | `src/config/auth/pkce.ts` | `generateRandomState` / `generateRandomNonce` / `generateRandomCodeVerifier` / `calculatePKCECodeChallenge` | `oauth4webapi ^3.8.8` |
-| 2 | Date / time formatting | `src/shared/utils/date.ts` | `format` | `date-fns ^4.4.0` |
+| 2 | Date / time formatting | `src/shared/util/date.ts` | `format` | `date-fns ^4.4.0` |
 | 3 | Date math | `src/module/appointment/helper.ts` | `addMinutes` / `differenceInSeconds` / `isAfter` | `date-fns ^4.4.0` |
-| 4 | Age from birth date | `src/shared/utils/fhir-mapper.ts` | `differenceInYears` | `date-fns ^4.4.0` |
+| 4 | Age from birth date | `src/shared/util/fhir-mapper.ts` | `differenceInYears` | `date-fns ^4.4.0` |
 | 5 | Unit conversion (vitals) | `src/module/emr/helper.ts` | `convert().from().to()` | `convert-units ^2.3.4` |
 | 6 | OAuth token request | `src/module/auth/helper.ts` | `genericTokenEndpointRequest` + `processGenericTokenEndpointResponse` | `oauth4webapi ^3.8.8` |
-| 7 | Service token mint / cache | `src/shared/utils/openemr-auth.ts` | `genericTokenEndpointRequest` + `processGenericTokenEndpointResponse` + `remember` | `oauth4webapi ^3.8.8`, `@epic-web/remember ^1.1.0` |
+| 7 | Service token mint / cache | `src/shared/util/openemr-auth.ts` | `genericTokenEndpointRequest` + `processGenericTokenEndpointResponse` + `remember` | `oauth4webapi ^3.8.8`, `@epic-web/remember ^1.1.0` |
 | 8 | BMI category lookup | `src/module/emr/helper.ts` | `BMI_CATEGORIES` lookup | *(local refactor, no package)* |
 | 9 | Inactivity check | `src/module/auth/helper.ts` | `isBefore` + `subDays` | `date-fns ^4.4.0` |
 | 10 | Opaque token generation | `src/module/auth/helper.ts` | `generateRandomState` | `oauth4webapi ^3.8.8` |
-| 11 | Secret encryption at rest | `src/shared/utils/secret.ts` | `CompactEncrypt` / `compactDecrypt` | `jose ^6.2.12` |
+| 11 | Secret encryption at rest | `src/shared/util/secret.ts` | `CompactEncrypt` / `compactDecrypt` | `jose ^6.2.12` |
 
 ---
 
@@ -91,7 +97,7 @@ export function codeChallenge(verifier: string): Promise<string> {
 
 ## 2. Date / time formatting
 
-**Was in:** `src/shared/utils/date.ts`
+**Was in:** `src/shared/util/date.ts`
 **Replaced by:** `date-fns` → `format(date, pattern)`
 
 ```ts
@@ -110,7 +116,7 @@ export function toTimeString(date: Date): string {
 ```
 
 ```ts
-// current: src/shared/utils/date.ts
+// current: src/shared/util/date.ts
 import { format } from "date-fns";
 
 export function toDateString(date: Date): string {
@@ -162,7 +168,7 @@ while (cursor <= dayEnd && !isAfter(end, dayEnd)) { /* slot walk */ }
 
 ## 4. Age from birth date
 
-**Was in:** `src/shared/utils/fhir-mapper.ts`
+**Was in:** `src/shared/util/fhir-mapper.ts`
 **Replaced by:** `date-fns` → `differenceInYears()`
 
 ```ts
@@ -178,7 +184,7 @@ export function calcAge(birthDate: string): number {
 ```
 
 ```ts
-// current: src/shared/utils/fhir-mapper.ts
+// current: src/shared/util/fhir-mapper.ts
 import { differenceInYears, isBefore } from "date-fns";
 
 export function calcAge(birthDate: string): number {
@@ -311,7 +317,7 @@ manual `data.error` / `res.ok` checks.
 
 ## 7. Service token mint / cache
 
-**Was in:** `src/shared/utils/openemr-auth.ts`
+**Was in:** `src/shared/util/openemr-auth.ts`
 **Replaced by:** `oauth4webapi` → `genericTokenEndpointRequest()` +
 `processGenericTokenEndpointResponse()`, and `@epic-web/remember` → `remember()`
 (cache + in-flight de-duplication).
@@ -367,7 +373,7 @@ export function getAccessToken(force = false): Promise<string> {
 ```
 
 ```ts
-// current: src/shared/utils/openemr-auth.ts
+// current: src/shared/util/openemr-auth.ts
 import { forget, remember } from "@epic-web/remember";
 import {
  genericTokenEndpointRequest,
@@ -529,7 +535,7 @@ equivalent worth adopting.
 
 ## 11. Secret encryption at rest
 
-**Was in:** `src/shared/utils/secret.ts`
+**Was in:** `src/shared/util/secret.ts`
 **Replaced by:** `jose` → `CompactEncrypt` / `compactDecrypt` (compact JWE,
 `dir` / `A256GCM`)
 
@@ -561,7 +567,7 @@ export function decryptSecret(value: string): string {
 ```
 
 ```ts
-// current: src/shared/utils/secret.ts
+// current: src/shared/util/secret.ts
 import { CompactEncrypt, compactDecrypt } from "jose";
 
 function encryptionKey(): Uint8Array {

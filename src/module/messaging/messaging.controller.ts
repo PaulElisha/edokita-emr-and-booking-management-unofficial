@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { AuthRequest } from "@shared/http.ts";
 import type { Response } from "express";
@@ -9,7 +10,7 @@ import MessagingService, {
 } from "@module/messaging/messaging.service.ts";
 
 class MessagingController {
- listThreads = AsyncHandler(
+ listThreads = asyncHandler(
   async (
    req: AuthRequest<unknown, unknown, unknown, ThreadListQuery>,
    res: Response,
@@ -23,7 +24,7 @@ class MessagingController {
   },
  );
 
- createThread = AsyncHandler(
+ createThread = asyncHandler(
   async (
    req: AuthRequest<unknown, unknown, CreateThreadInput>,
    res: Response,
@@ -37,7 +38,7 @@ class MessagingController {
   },
  );
 
- listMessages = AsyncHandler(
+ listMessages = asyncHandler(
   async (
    req: AuthRequest<IdParam, unknown, unknown, ThreadListQuery>,
    res: Response,
@@ -52,7 +53,7 @@ class MessagingController {
   },
  );
 
- send = AsyncHandler(
+ send = asyncHandler(
   async (
    req: AuthRequest<IdParam, unknown, SendMessageInput>,
    res: Response,
@@ -67,7 +68,7 @@ class MessagingController {
   },
  );
 
- markRead = AsyncHandler(
+ markRead = asyncHandler(
   async (req: AuthRequest<IdParam>, res: Response) => {
    const [data, err] = await MessagingService.markRead(
     req.params.id,

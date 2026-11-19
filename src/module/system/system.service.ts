@@ -3,7 +3,7 @@
 import { OpenEMR } from "@/env.ts";
 import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 
 interface VersionInfo {
  engine: string;
@@ -53,7 +53,7 @@ class SystemService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -72,7 +72,7 @@ class SystemService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 }

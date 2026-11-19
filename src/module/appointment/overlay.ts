@@ -1,9 +1,10 @@
+/** @format */
 import { db } from "@db/db.ts";
 import { appointmentOverrides } from "@db/schema/appointment.ts";
-import type { MappedAppointment } from "@shared/utils/fhir-mapper.ts";
+import type { MappedAppointment } from "@shared/util/fhir-mapper.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
-import { setDefined } from "@shared/utils/object.ts";
+import asError from "@shared/error/as-error.ts";
+import { setDefined } from "@shared/util/object.ts";
 import { inArray, eq } from "drizzle-orm";
 
 export type AppointmentOverride = typeof appointmentOverrides.$inferSelect;
@@ -32,7 +33,7 @@ export async function getOverrides(
    .where(inArray(appointmentOverrides.appointmentUuid, uuids));
   return [new Map(rows.map((r) => [r.appointmentUuid, r])), null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -47,7 +48,7 @@ async function getOverride(
    .limit(1);
   return [row ?? null, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -119,10 +120,10 @@ export async function upsertOverride(
     set: patch,
    })
    .returning();
-  if (!row) return [null, toError("Failed to persist appointment override")];
+  if (!row) return [null, asError("Failed to persist appointment override")];
   return [row, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -133,6 +134,6 @@ export async function removeOverride(uuid: string): Promise<Result<void>> {
    .where(eq(appointmentOverrides.appointmentUuid, uuid));
   return [undefined, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }

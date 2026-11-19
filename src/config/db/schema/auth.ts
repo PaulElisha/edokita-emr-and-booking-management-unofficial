@@ -1,3 +1,4 @@
+/** @format */
 import { sql } from "drizzle-orm";
 import { boolean, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { users } from "./user.ts";

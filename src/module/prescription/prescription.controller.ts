@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
@@ -8,7 +9,7 @@ import PrescriptionService, {
 } from "@module/prescription/prescription.service.ts";
 
 class PrescriptionController {
- list = AsyncHandler(
+ list = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, PrescriptionListQuery>,
    res: Response,
@@ -22,7 +23,7 @@ class PrescriptionController {
   },
  );
 
- get = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ get = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await PrescriptionService.get(
    req.params.id,
   );
@@ -30,7 +31,7 @@ class PrescriptionController {
   res.json({ success: true, data });
  });
 
- create = AsyncHandler(
+ create = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreatePrescriptionInput>,
    res: Response,
@@ -43,7 +44,7 @@ class PrescriptionController {
   },
  );
 
- remove = AsyncHandler(
+ remove = asyncHandler(
   async (
    req: OpenEMRRequest<IdParam, unknown, unknown, { patientId?: string }>,
    res: Response,

@@ -1,5 +1,6 @@
-import { authenticate } from "@middleware/auth.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
+import { validate } from "@middleware/validate.ts";
 import {
  authUserSchema,
  updateUserSchema,
@@ -27,4 +28,5 @@ class UserRouter {
  }
 }
 
-export default new UserRouter().router;
+const userRouter = new UserRouter().router;
+export default userRouter;

@@ -8,9 +8,10 @@ import {
  mapClinical,
  mapEncounter,
  referenceId,
+ type MappedEncounter,
  type MappedProvider,
-} from "@shared/utils/fhir-mapper.ts";
-import { setDefined } from "@shared/utils/object.ts";
+} from "@shared/util/fhir-mapper.ts";
+import { setDefined } from "@shared/util/object.ts";
 import convert from "convert-units";
 import { eq } from "drizzle-orm";
 import { db } from "@db/db.ts";
@@ -47,10 +48,14 @@ import {
  fromDateString,
  toDateString,
  toDateTimeString,
-} from "@shared/utils/date.ts";
-import { toError } from "@shared/error/error.ts";
-import APIError from "@error/APIError.ts";
+} from "@shared/util/date.ts";
+import asError from "@shared/error/as-error.ts";
+import * as APIError from "@error/APIError.ts";
 import { findUserNamesByPractitionerIds } from "@module/user/helper.ts";
+import { patientRef } from "@shared/util/openemr.ts";
+import { asString } from "@shared/util/string.ts";
+import AppError from "@error/app-error.ts";
+import HttpStatus from "@enum/http.ts";
 
 const CLINICAL_RESOURCES: Record<ClinicalKind, string> = {
  conditions: "Condition",
@@ -217,7 +222,7 @@ export async function searchClinical(
 
   return [{ kind, total: bundle.total ?? items.length, items }, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -343,25 +348,15 @@ export async function searchObservations(
    null,
   ];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
-
-const OBSERVATION_UUID_PATTERN =
- /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function observationQuery(
  patientId: string,
  extra: Record<string, string | undefined> = {},
 ): Record<string, string | undefined> {
- const ref = OBSERVATION_UUID_PATTERN.test(patientId)
-  ? { patient_uuid: patientId }
-  : { patient_id: patientId };
- return { ...ref, ...extra };
-}
-
-function asString(value: unknown): string | undefined {
- return typeof value === "string" && value !== "" ? value : undefined;
+ return { ...patientRef(patientId), ...extra };
 }
 
 function mapStandardObservation(row: StandardResource): EmrObservation {
@@ -410,7 +405,7 @@ export async function listObservations(
   );
   return [{ total: attributed.length, items: attributed }, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -431,7 +426,7 @@ export async function getObservationResource(
   const authorMap = authors ?? (await findEmrAuthorsByPatient(patientId));
   return [attributeStandardObservation(item, authorMap), null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -588,4 +583,72 @@ export function buildMedicationPayload(
   enddate: input.endDate ? fromDateString(input.endDate) : "",
   diagnosis: input.diagnosis ?? "",
  };
+}
+
+export function latestEncounter(
+ items: ClinicalItem[],
+): MappedEncounter | undefined {
+ let latest: MappedEncounter | undefined;
+ for (const item of items) {
+  if (!("start" in item) || !item.start) continue;
+  if (!latest?.start || item.start > latest.start) {
+   latest = item;
+   continue;
+  }
+  if (
+   item.start === latest.start &&
+   (item.authoredAt ?? "") > (latest.authoredAt ?? "")
+  ) {
+   latest = item;
+  }
+ }
+ return latest;
+}
+
+export async function standardGetOptional<T>(path: string): Promise<T[]> {
+ const client = getOpenEMRClient();
+ try {
+  return await client.standard.get<T>(path);
+ } catch (e) {
+  if (e instanceof AppError && e.statusCode === HttpStatus.NOT_FOUND) {
+   return [];
+  }
+  throw e;
+ }
+}
+
+export async function findMedicationUuid(
+ pid: string,
+ listId: unknown,
+): Promise<string | undefined> {
+ const client = getOpenEMRClient();
+ try {
+  await client.standard.get(`/api/patient/${pid}/medical_problem`);
+  const meds = await client.standard.get<StandardResource>(
+   `/api/patient/${pid}/medication`,
+  );
+  const match = meds.find((m) => String(m.id) === String(listId));
+  return typeof match?.uuid === "string" ? match.uuid : undefined;
+ } catch {
+  return undefined;
+ }
+}
+
+export async function writeStandard(
+ method: "POST" | "PUT" | "DELETE",
+ path: string,
+ body?: Record<string, unknown>,
+): Promise<Result<StandardResource>> {
+ const client = getOpenEMRClient();
+ try {
+  const result =
+   method === "POST"
+    ? await client.standard.post<StandardResource>(path, body ?? {})
+    : method === "PUT"
+      ? await client.standard.put<StandardResource>(path, body ?? {})
+      : await client.standard.delete<StandardResource>(path);
+  return [result[0] ?? {}, null];
+ } catch (e) {
+  return [null, asError(e)];
+ }
 }

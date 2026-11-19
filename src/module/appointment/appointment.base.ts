@@ -3,7 +3,7 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { addMinutes, isAfter, isValid, parseISO, set } from "date-fns";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type {
  AppointmentStatus,
  SlotsQuery,
@@ -21,13 +21,13 @@ import {
  upsertOverride,
 } from "@module/appointment/overlay.ts";
 import { resolveWorkingHours } from "@module/schedule/helper.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import type { FhirAppointment, FhirValueSet } from "@shared/types/fhir.ts";
 import type { Result } from "@shared/types.ts";
 import {
  mapAppointment,
  type MappedAppointment,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 
 const APPOINTMENT_TYPE_VALUESET = "appointment-type";
 
@@ -49,7 +49,7 @@ export class AppointmentBase {
    const resource = await client.fhir.read<FhirAppointment>("Appointment", id);
    return applyOverrideById(mapAppointment(resource));
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  }
 
@@ -129,7 +129,7 @@ export class AppointmentBase {
 
    return [applyOverride(appointment, row), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  }
 
@@ -178,7 +178,7 @@ export class AppointmentBase {
 
    return [slots, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  }
 
@@ -200,7 +200,7 @@ export class AppointmentBase {
    );
    return [categories, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  }
 }

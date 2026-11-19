@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
 import LabService, {
@@ -10,7 +11,7 @@ import LabService, {
 } from "@module/lab/lab.service.ts";
 
 class LabController {
- listOrders = AsyncHandler(
+ listOrders = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, LabOrderListQuery>,
    res: Response,
@@ -24,7 +25,7 @@ class LabController {
   },
  );
 
- createOrder = AsyncHandler(
+ createOrder = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreateLabOrderInput>,
    res: Response,
@@ -38,7 +39,7 @@ class LabController {
   },
  );
 
- listResults = AsyncHandler(
+ listResults = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, LabResultListQuery>,
    res: Response,
@@ -52,7 +53,7 @@ class LabController {
   },
  );
 
- getResult = AsyncHandler(
+ getResult = asyncHandler(
   async (req: OpenEMRRequest<LabResultParam>, res: Response) => {
    const [data, err] = await LabService.getResult(
     req.params.resultId,
@@ -63,7 +64,7 @@ class LabController {
   },
  );
 
- createResult = AsyncHandler(
+ createResult = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreateLabResultInput>,
    res: Response,

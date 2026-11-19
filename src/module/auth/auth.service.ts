@@ -1,34 +1,31 @@
 /** @format */
 
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import logger from "@app/logger.ts";
 import { Transactional } from "@db/transaction.ts";
-import { provisionOpenEMRUser } from "@module/openemr/provision.service.ts";
+import OpenEMRProvisionService from "@module/openemr/provision.service.ts";
 import {
- bumpSessionEpoch,
- createUser,
  findUserByEmail,
  findUserById,
  findUserByIdWithPassword,
- updatePasswordHash,
- type OpenEMRProvision,
- type PublicUser,
 } from "@module/user/helper.ts";
-
-import { clearAccessToken } from "@module/openemr/token.store.ts";
-import { getUserOAuthToken } from "@module/openemr/token.service.ts";
 import { roleSchema } from "@db/schema/role.ts";
 import { genderSchema } from "@shared/schemas/common.ts";
-import { hashPassword, verifyPassword } from "@shared/utils/password.ts";
-import { toError } from "@shared/error/error.ts";
+import { hashPassword, verifyPassword } from "@shared/util/password.ts";
+import asError from "@shared/error/as-error.ts";
 import { isProd } from "@/env.ts";
 import type { Result } from "@shared/types.ts";
 import {
- consumePasswordResetToken,
+ autoConnectOpenEMR,
+ createRegisteredUser,
  isIdle,
  issuePasswordResetToken,
  issueSession,
+ persistPasswordChange,
+ persistPasswordReset,
+ revokeSession,
  revokeUserRefreshTokens,
+ rotateSession,
  verifyRefreshToken,
  type AuthResult,
 } from "@module/auth/helper.ts";
@@ -101,13 +98,16 @@ interface LogoutResult {
 }
 
 class AuthService {
- register = async (input: RegisterInput): Promise<Result<AuthResult>> => {
+ @Transactional()
+ async register(input: RegisterInput): Promise<Result<AuthResult>> {
   try {
    const [existing] = await findUserByEmail(input.email);
    if (existing) {
     return [null, APIError.conflict("A user with this email already exists")];
    }
-   const [provisioned, ex] = await provisionOpenEMRUser(input);
+   const [provisioned, ex] = await OpenEMRProvisionService.provisionUser(
+    input,
+   );
    if (ex || !provisioned) {
     return [null, ex];
    }
@@ -115,44 +115,20 @@ class AuthService {
    if (er || !passwordHash) {
     return [null, er];
    }
-   const auth = await this.createRegisteredUser(
+   const auth = await createRegisteredUser(
     input,
     provisioned.link,
     passwordHash,
    );
-   await this.autoConnectOpenEMR(auth.user);
+   await autoConnectOpenEMR(auth.user);
    return [auth, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
-
- @Transactional()
- private async createRegisteredUser(
-  input: RegisterInput,
-  link: OpenEMRProvision,
-  passwordHash: string,
- ): Promise<AuthResult> {
-  const [user, err] = await createUser({
-   email: input.email,
-   passwordHash,
-   role: input.role,
-   firstName: input.firstName,
-   lastName: input.lastName,
-   clinicId: input.clinicId,
-   openemr: link,
-  });
-  if (err || !user) {
-   throw err ?? APIError.internalServer("Failed to create user");
-  }
-  const [issued, authErr] = await issueSession(user);
-  if (authErr || !issued) {
-   throw authErr ?? APIError.internalServer("Failed to issue session");
-  }
-  return issued;
  }
 
- login = async (input: LoginInput): Promise<Result<AuthResult>> => {
+ @Transactional()
+ async login(input: LoginInput): Promise<Result<AuthResult>> {
   try {
    const [user] = await findUserByEmail(input.email);
    if (!user) return [null, APIError.unauthorized("Invalid email or password")];
@@ -164,32 +140,19 @@ class AuthService {
    if (!valid) {
     return [null, APIError.unauthorized("Invalid email or password")];
    }
-   await this.autoConnectOpenEMR(user);
+   await autoConnectOpenEMR(user);
    const [auth, authErr] = await issueSession(user);
    if (authErr || !auth) return [null, authErr];
    return [auth, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- private autoConnectOpenEMR = async (user: PublicUser): Promise<void> => {
-  if (user.role === "patient") return;
-  try {
-   const [, err] = await getUserOAuthToken(user.id);
-   if (err) {
-    logger.warn(
-     `OpenEMR token exchange failed for ${user.id}: ${err.message}`,
-    );
-   }
-  } catch (e) {
-   logger.warn(
-    `OpenEMR auto-connect error for ${user.id}: ${toError(e).message}`,
-   );
-  }
- };
-
- refresh = async (input: RefreshTokenInput): Promise<Result<RefreshResult>> => {
+ @Transactional()
+ async refresh(
+  input: RefreshTokenInput,
+ ): Promise<Result<RefreshResult>> {
   try {
    const [verified, err] = await verifyRefreshToken(input.refreshToken);
    if (err || !verified) return [null, err];
@@ -205,28 +168,18 @@ class AuthService {
    }
    const [user, findErr] = await findUserById(userId);
    if (!user) return [null, findErr];
-   const issued = await this.rotateSession(user);
+   const issued = await rotateSession(user);
    return [{ token: issued.token, refreshToken: issued.refreshToken }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
-
- @Transactional()
- private async rotateSession(user: PublicUser): Promise<AuthResult> {
-  const [, rerr] = await revokeUserRefreshTokens(user.id);
-  if (rerr) throw rerr;
-  const [session, ierr] = await issueSession(user);
-  if (ierr || !session) {
-   throw ierr ?? APIError.internalServer("Failed to issue session");
-  }
-  return session;
  }
 
- changePassword = async (
+ @Transactional()
+ async changePassword(
   userId: string,
   input: ChangePasswordInput,
- ): Promise<Result<{ success: true }>> => {
+ ): Promise<Result<{ success: true }>> {
   try {
    const [user, err] = await findUserByIdWithPassword(userId);
    if (err || !user) return [null, err];
@@ -241,26 +194,17 @@ class AuthService {
    if (herr || !hash) {
     return [null, herr];
    }
-   await this.persistPasswordChange(userId, hash);
+   await persistPasswordChange(userId, hash);
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
-
- @Transactional()
- private async persistPasswordChange(
-  userId: string,
-  hash: string,
- ): Promise<void> {
-  const [, uerr] = await updatePasswordHash(userId, hash);
-  if (uerr) throw uerr;
-  await this.invalidateAllSessions(userId);
  }
 
- forgotPassword = async (
+ @Transactional()
+ async forgotPassword(
   input: ForgotPasswordInput,
- ): Promise<Result<ForgotPasswordResult>> => {
+ ): Promise<Result<ForgotPasswordResult>> {
   try {
    const [user] = await findUserByEmail(input.email);
    if (!user) return [{ success: true }, null];
@@ -272,60 +216,34 @@ class AuthService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- resetPassword = async (
+ @Transactional()
+ async resetPassword(
   input: ResetPasswordInput,
- ): Promise<Result<{ success: true }>> => {
+ ): Promise<Result<{ success: true }>> {
   try {
    const [hash, herr] = await hashPassword(input.newPassword);
    if (herr || !hash) {
     return [null, herr];
    }
-   await this.persistPasswordReset(input.token, hash);
+   await persistPasswordReset(input.token, hash);
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
-
- @Transactional()
- private async persistPasswordReset(
-  token: string,
-  hash: string,
- ): Promise<void> {
-  const [userId, err] = await consumePasswordResetToken(token);
-  if (err || !userId) {
-   throw err ?? APIError.badRequest("Invalid or expired reset token");
-  }
-  const [, uerr] = await updatePasswordHash(userId, hash);
-  if (uerr) throw uerr;
-  await this.invalidateAllSessions(userId);
  }
 
+ @Transactional()
  async logout(userId: string): Promise<Result<LogoutResult>> {
   try {
-   await this.revokeSession(userId);
+   await revokeSession(userId);
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- }
-
- @Transactional()
- private async revokeSession(userId: string): Promise<void> {
-  await this.invalidateAllSessions(userId);
- }
-
- private async invalidateAllSessions(userId: string): Promise<void> {
-  const [, rerr] = await revokeUserRefreshTokens(userId);
-  if (rerr) throw rerr;
-  const [, eerr] = await bumpSessionEpoch(userId);
-  if (eerr) throw eerr;
-  const [, cerr] = await clearAccessToken(userId);
-  if (cerr) throw cerr;
  }
 }
 

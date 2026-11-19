@@ -1,3 +1,4 @@
+/** @format */
 import { Env } from "@/env.ts";
 import { z, type ZodObject, type ZodType } from "zod";
 import { registerSchema, loginSchema } from "@module/auth/auth.service.ts";
@@ -105,11 +106,64 @@ const jsonArrayResponse = (description: string, itemName: string) => ({
  },
 });
 
+const dataResponse = (description = "OK") => ({
+ description,
+ content: {
+  "application/json": {
+   schema: envelope({ type: "object", additionalProperties: true }),
+  },
+ },
+});
+
+const dataArrayResponse = (description = "OK") => ({
+ description,
+ content: {
+  "application/json": {
+   schema: envelope({
+    type: "array",
+    items: { type: "object", additionalProperties: true },
+   }),
+  },
+ },
+});
+
+const ackResponse = (description = "OK") => ({
+ description,
+ content: {
+  "application/json": {
+   schema: { type: "object", properties: { success: { type: "boolean" } } },
+  },
+ },
+});
+
+const errorResponse = (description: string) => ({
+ description,
+ content: { "application/json": { schema: schemaRef("Error") } },
+});
+
+const errors = {
+ "401": errorResponse("Missing or invalid bearer token"),
+ "403": errorResponse("Caller role is not permitted to perform this action"),
+ "422": errorResponse("Request validation failed"),
+ "500": errorResponse("Unexpected server error"),
+};
+
+const publicErrors = {
+ "422": errors["422"],
+ "500": errors["500"],
+};
+
+const backedErrors = {
+ ...errors,
+ "502": errorResponse("Upstream OpenEMR error"),
+};
+
 interface Parameter {
  name: string;
  in: "path" | "query";
  required: boolean;
  schema: JsonSchema;
+ description?: string;
 }
 
 const paramsFrom = (
@@ -134,31 +188,83 @@ const spec = {
   title: "E-Dokita EMR API",
   version: Env.VERSION,
   description:
-   "A hospital management gateway built on top of the OpenEMR API (standard + FHIR R4). It exposes doctors, patients, appointments, admin metrics and patient EMR records.",
+   "A hospital management gateway built on top of the OpenEMR API (standard + FHIR R4). It exposes doctors, patients, appointments, admin metrics and patient EMR records.\n\n" +
+   "**Authentication** — protected operations require a bearer JWT issued by `/api/auth/login` or `/api/auth/register`, supplied as `Authorization: Bearer <token>`. Obtain a new access token with `/api/auth/refresh`.\n\n" +
+   "**Roles** — access is further restricted by the caller's role (`admin`, `doctor`, `lab`, `patient`); the role requirements are noted in each operation summary.\n\n" +
+   "**Responses** — successful responses use the envelope `{ success: true, data }` unless otherwise noted. Errors use `{ success: false, error: { message, code, status, details } }`.",
  },
- servers: [{ url: Env.LOCAL_URL, description: "Local" }],
+ servers: [{ url: Env.LOCAL_URL, description: "Current environment" }],
+ tags: [
+  { name: "System", description: "Health, version, capability and public keys" },
+  { name: "Auth", description: "Registration, login, tokens and password flows" },
+  { name: "Users", description: "Current user profile" },
+  { name: "Admin", description: "Admin-only metrics, users and facilities" },
+  { name: "Doctors", description: "Practitioner directory" },
+  { name: "Patients", description: "Patient registry" },
+  { name: "Appointments", description: "Booking and appointment lifecycle" },
+  {
+   name: "EMR Access",
+   description: "Consent requests for time-limited patient record access",
+  },
+  {
+   name: "EMR",
+   description:
+    "Clinical records: encounters, vitals, observations, conditions, allergies, medications and SOAP notes",
+  },
+  { name: "Prescriptions", description: "Medication prescriptions" },
+  { name: "Schedules", description: "Provider working hours" },
+  { name: "Waitlist", description: "Earlier-appointment requests" },
+  { name: "Messaging", description: "Conversations and messages" },
+  { name: "Notifications", description: "User notifications" },
+  { name: "Lab", description: "Lab orders and results" },
+ ],
  security: [{ bearerAuth: [] }],
  components: {
   securitySchemes: {
    bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
   },
   schemas: {
+   Error: {
+    type: "object",
+    properties: {
+     success: { type: "boolean", example: false },
+     error: {
+      type: "object",
+      properties: {
+       message: { type: "string" },
+       code: { type: "string", example: "VALIDATION_ERROR" },
+       status: { type: "integer", example: 422 },
+       details: {
+        description: "Additional error context (varies by error)",
+        nullable: true,
+       },
+      },
+      required: ["message", "code", "status"],
+     },
+    },
+    required: ["success", "error"],
+   },
    User: {
     type: "object",
     properties: {
      id: { type: "string" },
      email: { type: "string", format: "email" },
-     role: { type: "string" },
+     role: {
+      type: "string",
+      enum: ["admin", "doctor", "lab", "patient"],
+     },
      firstName: { type: "string" },
      lastName: { type: "string" },
-     clinicId: { type: "string" },
+     clinicId: { type: "string", nullable: true },
+     sessionEpoch: { type: "integer" },
      openemr: {
       type: "object",
       properties: {
-       subject: { type: "string" },
-       fhirUser: { type: "string" },
-       patientId: { type: "string" },
-       practitionerId: { type: "string" },
+       subject: { type: "string", nullable: true },
+       fhirUser: { type: "string", nullable: true },
+       patientId: { type: "string", nullable: true },
+       patientPid: { type: "string", nullable: true },
+       practitionerId: { type: "string", nullable: true },
       },
      },
      createdAt: { type: "string", format: "date-time" },
@@ -176,6 +282,43 @@ const spec = {
        scope: { type: "string", nullable: true },
       },
      },
+    },
+   },
+   AuthSession: {
+    type: "object",
+    description: "Authenticated session returned on register/login",
+    properties: {
+     user: schemaRef("User"),
+     token: { type: "string", description: "App access JWT" },
+     refreshToken: { type: "string", description: "Refresh token" },
+    },
+   },
+   AuthTokens: {
+    type: "object",
+    description: "Rotated token pair returned on refresh",
+    properties: {
+     token: { type: "string" },
+     refreshToken: { type: "string" },
+    },
+   },
+   JsonWebKey: {
+    type: "object",
+    description:
+     "A public JSON Web Key used to verify tokens signed by this service",
+    properties: {
+     kty: { type: "string", example: "RSA" },
+     use: { type: "string", example: "sig" },
+     alg: { type: "string", example: "RS256" },
+     kid: { type: "string" },
+     n: { type: "string", description: "RSA modulus (base64url)" },
+     e: { type: "string", description: "RSA exponent (base64url)" },
+    },
+   },
+   JsonWebKeySet: {
+    type: "object",
+    description: "The public keys (JWKS) for verifying this service's JWTs",
+    properties: {
+     keys: { type: "array", items: schemaRef("JsonWebKey") },
     },
    },
    PractitionerQualification: {
@@ -405,14 +548,66 @@ const spec = {
   },
  },
  paths: {
+  "/": {
+   get: {
+    tags: ["System"],
+    summary: "Service index (name, status and docs link)",
+    security: [],
+    responses: { "200": dataResponse(), "500": errors["500"] },
+   },
+  },
+  "/health": {
+   get: {
+    tags: ["System"],
+    summary: "Liveness probe (status, uptime and timestamp)",
+    security: [],
+    responses: { "200": dataResponse(), "500": errors["500"] },
+   },
+  },
+  "/.well-known/jwks.json": {
+   get: {
+    tags: ["System"],
+    summary: "JSON Web Key Set (public keys for verifying this service's JWTs)",
+    description:
+     "Returns the public signing keys in JWK format. Verifiers fetch this to validate token signatures by matching the `kid` from the JWT header. Publicly cacheable for 1 hour.",
+    security: [],
+    responses: {
+     "200": jsonResponse("OK", "JsonWebKeySet"),
+     "500": errors["500"],
+    },
+   },
+  },
+  "/api/system/version": {
+   get: {
+    tags: ["System"],
+    summary: "OpenEMR engine and version",
+    security: [],
+    responses: { "200": dataResponse(), ...publicErrors, "502": backedErrors["502"] },
+   },
+  },
+  "/api/system/capability": {
+   get: {
+    tags: ["System"],
+    summary: "Capability statement (supported FHIR resource types)",
+    security: [],
+    responses: { "200": dataResponse(), ...publicErrors, "502": backedErrors["502"] },
+   },
+  },
   "/api/auth/register": {
    post: {
     tags: ["Auth"],
-     summary:
-      "Sign up a patient, doctor or admin and provision the OpenEMR principal",
-     security: [],
-     requestBody: requestBody(registerSchema),
-    responses: { "201": { description: "Created" } },
+    summary:
+     "Sign up a patient, doctor or admin and provision the OpenEMR principal",
+    description:
+     "Creates an app user and issues a session. `npi` is required when `role` is `doctor`.",
+    security: [],
+    requestBody: requestBody(registerSchema),
+    responses: {
+     "201": jsonResponse("Created", "AuthSession"),
+     "409": errorResponse("A user with this email already exists"),
+     ...publicErrors,
+     "502": backedErrors["502"],
+    },
    },
   },
   "/api/auth/login": {
@@ -421,7 +616,11 @@ const spec = {
     summary: "Log in with email and password; returns an app session JWT",
     security: [],
     requestBody: requestBody(loginSchema),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": jsonResponse("OK", "AuthSession"),
+     "401": errors["401"],
+     ...publicErrors,
+    },
    },
   },
   "/api/auth/refresh": {
@@ -430,16 +629,11 @@ const spec = {
     summary: "Exchange a refresh token for a new access/refresh token pair",
     security: [],
     requestBody: requestBody(refreshTokenSchema),
-    responses: { "200": { description: "OK" } },
-   },
-  },
-  "/api/auth/change-password": {
-   post: {
-    tags: ["Auth"],
-    summary: "Change the current user's password (revoke all sessions)",
-    security: [{ bearerAuth: [] }],
-    requestBody: requestBody(changePasswordSchema),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": jsonResponse("OK", "AuthTokens"),
+     "401": errors["401"],
+     ...publicErrors,
+    },
    },
   },
   "/api/auth/forgot-password": {
@@ -449,7 +643,7 @@ const spec = {
      "Request a password reset token (returned only outside production)",
     security: [],
     requestBody: requestBody(forgotPasswordSchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...publicErrors },
    },
   },
   "/api/auth/reset-password": {
@@ -458,7 +652,24 @@ const spec = {
     summary: "Set a new password using a reset token",
     security: [],
     requestBody: requestBody(resetPasswordSchema),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "400": errorResponse("Invalid or expired reset token"),
+     ...publicErrors,
+    },
+   },
+  },
+  "/api/auth/change-password": {
+   post: {
+    tags: ["Auth"],
+    summary: "Change the current user's password (revoke all sessions)",
+    security: [{ bearerAuth: [] }],
+    requestBody: requestBody(changePasswordSchema),
+    responses: {
+     "200": dataResponse(),
+     "400": errorResponse("Current password is incorrect"),
+     ...errors,
+    },
    },
   },
   "/api/auth/logout": {
@@ -466,7 +677,7 @@ const spec = {
     tags: ["Auth"],
     summary: "Revoke the current user's refresh tokens (log out)",
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    responses: { "200": ackResponse(), ...errors },
    },
   },
   "/api/users/profile": {
@@ -474,7 +685,10 @@ const spec = {
     tags: ["Users"],
     summary: "Current app user and OpenEMR connection status",
     security: [{ bearerAuth: [] }],
-    responses: { "200": jsonResponse("OK", "UserProfile") },
+    responses: {
+     "200": jsonResponse("OK", "UserProfile"),
+     ...errors,
+    },
    },
   },
   "/api/users/update": {
@@ -483,23 +697,7 @@ const spec = {
     summary: "Update the current app user's profile",
     security: [{ bearerAuth: [] }],
     requestBody: requestBody(updateUserSchema),
-    responses: { "200": jsonResponse("OK", "User") },
-   },
-  },
-  "/api/openemr/authorize": {
-   get: {
-    tags: ["Auth"],
-    summary: "Build the OpenEMR authorization-code URL (PKCE + state)",
-    security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
-   },
-  },
-  "/api/openemr/callback": {
-   get: {
-    tags: ["Auth"],
-    summary: "OAuth2 redirect target; exchanges the code for tokens",
-    security: [],
-    responses: { "302": { description: "Redirect to frontend" } },
+    responses: { "200": jsonResponse("OK", "User"), ...errors },
    },
   },
   "/api/openemr/refresh": {
@@ -507,7 +705,12 @@ const spec = {
     tags: ["Auth"],
     summary: "Refresh the current user's OpenEMR access token",
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "401": errors["401"],
+     "500": errors["500"],
+     "502": backedErrors["502"],
+    },
    },
   },
   "/api/openemr/ping": {
@@ -515,110 +718,137 @@ const spec = {
     tags: ["Auth"],
     summary: "Ping OpenEMR through the user's token (version)",
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
-   },
-  },
-  "/api/system/version": {
-   get: {
-    tags: ["System"],
-    summary: "OpenEMR engine and version",
-    security: [],
-    responses: { "200": { description: "OK" } },
-   },
-  },
-  "/api/system/capability": {
-   get: {
-    tags: ["System"],
-    summary: "Capability statement (supported FHIR resource types)",
-    security: [],
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "401": errors["401"],
+     "500": errors["500"],
+     "502": backedErrors["502"],
+    },
    },
   },
   "/api/admin/stats": {
    get: {
     tags: ["Admin"],
     summary: "Dashboard metrics (patients, doctors, appointments, records)",
-    responses: { "200": { description: "OK" } },
+    security: [{ bearerAuth: [] }],
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/admin/users": {
    get: {
     tags: ["Admin"],
     summary: "List OpenEMR users",
-    responses: { "200": { description: "OK" } },
+    security: [{ bearerAuth: [] }],
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
   },
   "/api/admin/facilities": {
    get: {
     tags: ["Admin"],
     summary: "List facilities",
-    responses: { "200": { description: "OK" } },
+    security: [{ bearerAuth: [] }],
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
   },
   "/api/doctors": {
    get: {
     tags: ["Doctors"],
     summary:
-     "List practitioners (search by family/given/name; includes specialty/qualifications)",
+     "List practitioners (search by family/given/name; includes specialty/qualifications) — admin, patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(doctorListQuerySchema, "query"),
-    responses: { "200": jsonResponse("OK", "PractitionerList") },
+    responses: {
+     "200": jsonResponse("OK", "PractitionerList"),
+     ...backedErrors,
+    },
    },
    post: {
     tags: ["Doctors"],
-    summary: "Create a practitioner",
+    summary: "Create a practitioner (admin)",
+    security: [{ bearerAuth: [] }],
     requestBody: requestBody(doctorBodySchema),
-    responses: { "201": jsonResponse("Created", "Practitioner") },
-   },
-  },
-  "/api/doctors/{id}": {
-   get: {
-    tags: ["Doctors"],
-    summary: "Get a practitioner by id (includes specialty/qualifications)",
-    parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Practitioner") },
-   },
-   put: {
-    tags: ["Doctors"],
-    summary: "Update a practitioner",
-    parameters: paramsFrom(idParamSchema, "path", true),
-    requestBody: requestBody(doctorBodySchema),
-    responses: { "200": jsonResponse("OK", "Practitioner") },
+    responses: {
+     "201": jsonResponse("Created", "Practitioner"),
+     ...backedErrors,
+    },
    },
   },
   "/api/doctors/patients": {
    get: {
     tags: ["Doctors"],
-    summary: "List the calling doctor's connected patients",
-    responses: { "200": jsonResponse("OK", "PatientList") },
+    summary: "List the calling doctor's connected patients (doctor)",
+    security: [{ bearerAuth: [] }],
+    responses: { "200": jsonResponse("OK", "PatientList"), ...backedErrors },
+   },
+  },
+  "/api/doctors/{id}": {
+   get: {
+    tags: ["Doctors"],
+    summary:
+     "Get a practitioner by id (includes specialty/qualifications) — admin, patient",
+    security: [{ bearerAuth: [] }],
+    parameters: paramsFrom(idParamSchema, "path", true),
+    responses: {
+     "200": jsonResponse("OK", "Practitioner"),
+     "404": errorResponse("Practitioner not found"),
+     ...backedErrors,
+    },
+   },
+   put: {
+    tags: ["Doctors"],
+    summary: "Update a practitioner (admin, doctor)",
+    security: [{ bearerAuth: [] }],
+    parameters: paramsFrom(idParamSchema, "path", true),
+    requestBody: requestBody(doctorBodySchema),
+    responses: {
+     "200": jsonResponse("OK", "Practitioner"),
+     "404": errorResponse("Practitioner not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/patients": {
    get: {
     tags: ["Patients"],
-    summary: "List patients (search by given/family/gender/birthDate)",
+    summary: "List patients (search by given/family/gender/birthDate) — admin",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(patientListQuerySchema, "query"),
-    responses: { "200": jsonResponse("OK", "PatientList") },
+    responses: { "200": jsonResponse("OK", "PatientList"), ...backedErrors },
    },
    post: {
     tags: ["Patients"],
-    summary: "Create a patient",
+    summary: "Create a patient (admin)",
+    security: [{ bearerAuth: [] }],
     requestBody: requestBody(patientBodySchema),
-    responses: { "201": jsonResponse("Created", "Patient") },
+    responses: {
+     "201": jsonResponse("Created", "Patient"),
+     ...backedErrors,
+    },
    },
   },
   "/api/patients/{id}": {
    get: {
     tags: ["Patients"],
-    summary: "Get a patient by id",
+    summary: "Get a patient by id (admin, doctor)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Patient") },
+    responses: {
+     "200": jsonResponse("OK", "Patient"),
+     "404": errorResponse("Patient not found"),
+     ...backedErrors,
+    },
    },
    put: {
     tags: ["Patients"],
-    summary: "Update a patient",
+    summary: "Update a patient (admin, patient)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
     requestBody: requestBody(patientBodySchema),
-    responses: { "200": jsonResponse("OK", "Patient") },
+    responses: {
+     "200": jsonResponse("OK", "Patient"),
+     "404": errorResponse("Patient not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments": {
@@ -626,97 +856,147 @@ const spec = {
     tags: ["Appointments"],
     summary:
      "List appointments (doctors are scoped to their own; filter by patient/practitioner/date/status)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(appointmentListQuerySchema, "query"),
-    responses: { "200": jsonResponse("OK", "AppointmentList") },
+    responses: { "200": jsonResponse("OK", "AppointmentList"), ...backedErrors },
    },
    post: {
     tags: ["Appointments"],
     summary:
-     "Book an appointment for the signed-in patient (starts pending)",
+     "Book an appointment for the signed-in patient (starts pending) — patient",
+    security: [{ bearerAuth: [] }],
     requestBody: requestBody(appointmentBodySchema),
-    responses: { "201": jsonResponse("Created", "Appointment") },
+    responses: {
+     "201": jsonResponse("Created", "Appointment"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/categories": {
    get: {
     tags: ["Appointments"],
     summary: "List appointment categories (visit types)",
-    responses: { "200": jsonArrayResponse("OK", "AppointmentCategory") },
+    security: [{ bearerAuth: [] }],
+    responses: {
+     "200": jsonArrayResponse("OK", "AppointmentCategory"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/slots": {
    get: {
     tags: ["Appointments"],
     summary: "List bookable slots for a provider on a day",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(slotsQuerySchema, "query"),
-    responses: { "200": jsonArrayResponse("OK", "Slot") },
+    responses: { "200": jsonArrayResponse("OK", "Slot"), ...backedErrors },
    },
   },
   "/api/appointments/{id}": {
    get: {
     tags: ["Appointments"],
     summary: "Get an appointment by id (local status overlay applied)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
    patch: {
     tags: ["Appointments"],
     summary:
      "Update appointment status, reschedule window or note (local overlay)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
     requestBody: requestBody(appointmentUpdateSchema),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
    delete: {
     tags: ["Appointments"],
     summary: "Cancel/remove an appointment (deletes upstream in OpenEMR)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/{id}/accept": {
    post: {
     tags: ["Appointments"],
     summary:
-     "Accept a pending appointment; sets status to awaiting-payment (doctor or admin)",
+     "Accept a pending appointment; sets status to awaiting-payment (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/{id}/confirm": {
    post: {
     tags: ["Appointments"],
     summary:
-     "Confirm an accepted appointment after payment; sets status to booked (doctor or admin)",
+     "Confirm an accepted appointment after payment; sets status to booked (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/{id}/reschedule": {
    post: {
     tags: ["Appointments"],
     summary:
-     "Reschedule a booked appointment before its start time (doctor, admin or patient)",
+     "Reschedule a booked appointment before its start time (doctor, admin, patient)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
     requestBody: requestBody(appointmentRescheduleSchema),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/{id}/done": {
    post: {
     tags: ["Appointments"],
     summary:
-     "Mark an appointment as done after its scheduled start; sets status to fulfilled (doctor or admin)",
+     "Mark an appointment as done after its scheduled start; sets status to fulfilled (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/appointments/{id}/cancel": {
    post: {
     tags: ["Appointments"],
-    summary: "Cancel an appointment (doctor or admin)",
+    summary: "Cancel an appointment (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Appointment") },
+    responses: {
+     "200": jsonResponse("OK", "Appointment"),
+     "404": errorResponse("Appointment not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/emr-access/{patientId}/requests": {
@@ -724,25 +1004,32 @@ const spec = {
     tags: ["EMR Access"],
     summary:
      "Request time-limited access to a patient's EMR (doctor only; patient approves)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrAccessPatientParamSchema, "path", true),
     requestBody: requestBody(emrAccessRequestSchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...errors },
    },
   },
   "/api/emr-access/requests": {
    get: {
     tags: ["EMR Access"],
-    summary: "List the signed-in patient's EMR access requests",
-    responses: { "200": { description: "OK" } },
+    summary: "List the signed-in patient's EMR access requests (patient)",
+    security: [{ bearerAuth: [] }],
+    responses: { "200": dataArrayResponse(), ...errors },
    },
   },
   "/api/emr-access/requests/{requestId}": {
    patch: {
     tags: ["EMR Access"],
     summary: "Approve or deny an EMR access request (patient only)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrAccessRequestParamSchema, "path", true),
     requestBody: requestBody(emrAccessReviewSchema),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Access request not found"),
+     ...errors,
+    },
    },
   },
   "/api/emr/{patientId}/summary": {
@@ -750,173 +1037,222 @@ const spec = {
     tags: ["EMR"],
     summary:
      "Full clinical summary for a patient (includes who last attended and when)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/clinical/{kind}": {
    get: {
     tags: ["EMR"],
-    summary: "Clinical records of one kind for a patient",
+    summary:
+     "Clinical records of one kind for a patient (conditions, allergies, medications, immunizations, procedures, encounters)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/vitals": {
    get: {
     tags: ["EMR"],
-    summary: "Vital signs",
+    summary: "Vital signs for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataArrayResponse(), ...backedErrors },
+   },
+  },
+  "/api/emr/{patientId}/labs": {
+   get: {
+    tags: ["EMR"],
+    summary: "Laboratory observations for a patient",
+    security: [{ bearerAuth: [] }],
+    parameters: paramsFrom(emrPatientParamSchema, "path", true),
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/observations": {
    get: {
     tags: ["EMR"],
     summary: "List clinical observations for a patient",
-    parameters: paramsFrom(emrPatientParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    security: [{ bearerAuth: [] }],
+    parameters: [
+     ...paramsFrom(emrPatientParamSchema, "path", true),
+     {
+      name: "category",
+      in: "query",
+      required: false,
+      description: "Filter observations by category",
+      schema: { type: "string" },
+     },
+    ],
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    post: {
     tags: ["EMR"],
-    summary: "Record a clinical observation on an encounter (doctor or admin)",
+    summary: "Record a clinical observation on an encounter (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
     requestBody: requestBody(observationBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/observations/{observationId}": {
    get: {
     tags: ["EMR"],
     summary: "Get a single clinical observation for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrObservationParamSchema, "path", true),
-    responses: { "200": jsonResponse("OK", "Observation") },
+    responses: {
+     "200": jsonResponse("OK", "Observation"),
+     "404": errorResponse("Observation not found"),
+     ...backedErrors,
+    },
    },
    put: {
     tags: ["EMR"],
-    summary: "Update a recorded clinical observation (doctor or admin)",
+    summary: "Update a recorded clinical observation (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrObservationParamSchema, "path", true),
     requestBody: requestBody(observationUpdateSchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    delete: {
     tags: ["EMR"],
-    summary: "Delete a recorded clinical observation (doctor or admin)",
+    summary: "Delete a recorded clinical observation (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrObservationParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/encounters": {
    get: {
     tags: ["EMR"],
     summary: "List encounters for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
    post: {
     tags: ["EMR"],
-    summary: "Create an encounter (visit)",
+    summary: "Create an encounter (visit) — doctor, admin",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
     requestBody: requestBody(encounterBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/encounters/{encounterId}": {
    get: {
     tags: ["EMR"],
     summary: "Get an encounter by id",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrEncounterParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Encounter not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/emr/{patientId}/encounters/{encounterId}/vitals": {
    post: {
     tags: ["EMR"],
     summary: "Record vitals on an encounter (metric input; stored as imperial)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrEncounterParamSchema, "path", true),
     requestBody: requestBody(vitalsBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/encounters/{encounterId}/vitals/{vitalId}": {
    put: {
     tags: ["EMR"],
     summary: "Update a recorded vital signs entry",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrVitalItemParamSchema, "path", true),
     requestBody: requestBody(vitalsBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/conditions": {
    post: {
     tags: ["EMR"],
     summary: "Record a problem/condition (ICD-10 coded) for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
     requestBody: requestBody(conditionBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/conditions/{itemId}": {
    put: {
     tags: ["EMR"],
     summary: "Update a recorded condition",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
     requestBody: requestBody(conditionBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    delete: {
     tags: ["EMR"],
     summary: "Delete a recorded condition",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/allergies": {
    post: {
     tags: ["EMR"],
     summary: "Record an allergy/intolerance for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
     requestBody: requestBody(allergyBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/allergies/{itemId}": {
    put: {
     tags: ["EMR"],
     summary: "Update a recorded allergy",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
     requestBody: requestBody(allergyBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    delete: {
     tags: ["EMR"],
     summary: "Delete a recorded allergy",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/medications": {
    post: {
     tags: ["EMR"],
     summary: "Record an active medication for a patient",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrPatientParamSchema, "path", true),
     requestBody: requestBody(medicationBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/medications/{itemId}": {
    put: {
     tags: ["EMR"],
     summary: "Update a recorded medication",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
     requestBody: requestBody(medicationBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    delete: {
     tags: ["EMR"],
     summary: "Delete a recorded medication",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrClinicalItemParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/encounters/{encounterId}/soap-notes": {
@@ -924,30 +1260,38 @@ const spec = {
     tags: ["EMR"],
     summary:
      "List SOAP notes on an encounter (with the recording clinician, when known)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrEncounterParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataArrayResponse(), ...backedErrors },
    },
    post: {
     tags: ["EMR"],
-    summary: "Record a SOAP note on an encounter",
+    summary: "Record a SOAP note on an encounter (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrEncounterParamSchema, "path", true),
     requestBody: requestBody(soapNoteBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/emr/{patientId}/encounters/{encounterId}/soap-notes/{noteId}": {
    get: {
     tags: ["EMR"],
     summary: "Get a SOAP note by id (with the recording clinician, when known)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrSoapNoteParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("SOAP note not found"),
+     ...backedErrors,
+    },
    },
    put: {
     tags: ["EMR"],
-    summary: "Update a SOAP note",
+    summary: "Update a SOAP note (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(emrSoapNoteParamSchema, "path", true),
     requestBody: requestBody(soapNoteBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/prescriptions": {
@@ -955,26 +1299,34 @@ const spec = {
     tags: ["Prescriptions"],
     summary:
      "List prescriptions (patients see only their own; staff need patient_uuid)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(prescriptionListQuerySchema, "query"),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    post: {
     tags: ["Prescriptions"],
-    summary: "Write a prescription to the patient's OpenEMR chart",
+    summary: "Write a prescription to the patient's OpenEMR chart (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     requestBody: requestBody(prescriptionBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/prescriptions/{id}": {
    get: {
     tags: ["Prescriptions"],
-    summary: "Get a prescription by id",
+    summary: "Get a prescription by id (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Prescription not found"),
+     ...backedErrors,
+    },
    },
    delete: {
     tags: ["Prescriptions"],
-    summary: "Delete a prescription",
+    summary: "Delete a prescription (doctor, admin)",
+    security: [{ bearerAuth: [] }],
     parameters: [
      ...paramsFrom(idParamSchema, "path", true),
      {
@@ -985,98 +1337,124 @@ const spec = {
       schema: { type: "string" },
      },
     ],
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Prescription not found"),
+     ...backedErrors,
+    },
    },
   },
   "/api/schedules/{practitionerId}": {
    get: {
     tags: ["Schedules"],
     summary: "Working-hours schedule for a provider (OpenEMR fallback applied)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(practitionerParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    put: {
     tags: ["Schedules"],
-    summary: "Update the provider's working-hours schedule (full replacement)",
+    summary:
+     "Update the provider's working-hours schedule (full replacement) — admin, doctor",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(practitionerParamSchema, "path", true),
     requestBody: requestBody(scheduleBodySchema),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...backedErrors },
    },
   },
   "/api/waitlist": {
    get: {
     tags: ["Waitlist"],
     summary: "List waitlist entries (patients see only their own)",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(waitlistQuerySchema, "query"),
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...errors },
    },
    post: {
     tags: ["Waitlist"],
     summary: "Request an earlier appointment (patients book for themselves)",
+    security: [{ bearerAuth: [] }],
     requestBody: requestBody(waitlistBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...errors },
    },
   },
   "/api/waitlist/{id}": {
    delete: {
     tags: ["Waitlist"],
     summary: "Remove a waitlist entry",
+    security: [{ bearerAuth: [] }],
     parameters: paramsFrom(idParamSchema, "path", true),
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Waitlist entry not found"),
+     ...errors,
+    },
    },
   },
   "/api/conversations": {
    get: {
     tags: ["Messaging"],
     summary: "List conversation threads the caller participates in",
-    parameters: paramsFrom(threadListQuerySchema, "query"),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(threadListQuerySchema, "query"),
+    responses: { "200": dataResponse(), ...errors },
    },
    post: {
     tags: ["Messaging"],
     summary: "Start a conversation",
     security: [{ bearerAuth: [] }],
     requestBody: requestBody(threadBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...errors },
    },
   },
   "/api/conversations/{id}/messages": {
    get: {
     tags: ["Messaging"],
     summary: "List messages in a conversation",
+    security: [{ bearerAuth: [] }],
     parameters: [
      ...paramsFrom(idParamSchema, "path", true),
      ...paramsFrom(threadListQuerySchema, "query"),
     ],
-    security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Conversation not found"),
+     ...errors,
+    },
    },
    post: {
     tags: ["Messaging"],
     summary: "Send a message (notifies the other party)",
-    parameters: paramsFrom(idParamSchema, "path", true),
     security: [{ bearerAuth: [] }],
+    parameters: paramsFrom(idParamSchema, "path", true),
     requestBody: requestBody(messageBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: {
+     "201": dataResponse("Created"),
+     "404": errorResponse("Conversation not found"),
+     ...errors,
+    },
    },
   },
   "/api/conversations/{id}/read": {
    post: {
     tags: ["Messaging"],
     summary: "Mark a conversation as read",
-    parameters: paramsFrom(idParamSchema, "path", true),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(idParamSchema, "path", true),
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Conversation not found"),
+     ...errors,
+    },
    },
   },
   "/api/notifications": {
    get: {
     tags: ["Notifications"],
     summary: "List the caller's notifications (optionally unread only)",
-    parameters: paramsFrom(notificationQuerySchema, "query"),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(notificationQuerySchema, "query"),
+    responses: { "200": dataResponse(), ...errors },
    },
   },
   "/api/notifications/read-all": {
@@ -1084,16 +1462,20 @@ const spec = {
     tags: ["Notifications"],
     summary: "Mark every notification as read",
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    responses: { "200": dataResponse(), ...errors },
    },
   },
   "/api/notifications/{id}/read": {
    post: {
     tags: ["Notifications"],
     summary: "Mark a notification as read",
-    parameters: paramsFrom(idParamSchema, "path", true),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(idParamSchema, "path", true),
+    responses: {
+     "200": dataResponse(),
+     "404": errorResponse("Notification not found"),
+     ...errors,
+    },
    },
   },
   "/api/lab/orders": {
@@ -1101,16 +1483,16 @@ const spec = {
     tags: ["Lab"],
     summary:
      "List lab orders (patients see their own; staff filter by patientId/status)",
-    parameters: paramsFrom(labOrderListQuerySchema, "query"),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(labOrderListQuerySchema, "query"),
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    post: {
     tags: ["Lab"],
-    summary: "Create a lab order (doctor/admin only)",
+    summary: "Create a lab order (doctor, admin)",
     security: [{ bearerAuth: [] }],
     requestBody: requestBody(labOrderBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/lab/results": {
@@ -1118,26 +1500,30 @@ const spec = {
     tags: ["Lab"],
     summary:
      "List lab results (by orderId or patientId; patients see only their own)",
-    parameters: paramsFrom(labResultListQuerySchema, "query"),
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "OK" } },
+    parameters: paramsFrom(labResultListQuerySchema, "query"),
+    responses: { "200": dataResponse(), ...backedErrors },
    },
    post: {
     tags: ["Lab"],
     summary:
-     "Record lab results against an order (lab/admin only; notifies the ordering doctor)",
+     "Record lab results against an order (lab, admin; notifies the ordering doctor)",
     security: [{ bearerAuth: [] }],
     requestBody: requestBody(labResultBodySchema),
-    responses: { "201": { description: "Created" } },
+    responses: { "201": dataResponse("Created"), ...backedErrors },
    },
   },
   "/api/lab/results/{resultId}": {
    get: {
     tags: ["Lab"],
     summary: "Get a single lab result by result id (uuid)",
-    parameters: paramsFrom(labResultParamSchema, "path", true),
     security: [{ bearerAuth: [] }],
-    responses: { "200": jsonResponse("OK", "LabResult") },
+    parameters: paramsFrom(labResultParamSchema, "path", true),
+    responses: {
+     "200": jsonResponse("OK", "LabResult"),
+     "404": errorResponse("Lab result not found"),
+     ...backedErrors,
+    },
    },
   },
  },

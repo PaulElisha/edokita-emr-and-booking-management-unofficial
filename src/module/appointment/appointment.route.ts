@@ -1,8 +1,8 @@
 /** @format */
 
-import { authenticate, withOpenEMR } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+import { authenticate, withOpenEMR } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import AppointmentController from "@module/appointment/appointment.controller.ts";
 import {
  acceptAppointment,
@@ -37,7 +37,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(appointmentListQuerySchema, "query"),
    AppointmentController.getAppointments,
   );
@@ -46,7 +46,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    AppointmentController.categories,
   );
   this.router.get(
@@ -54,7 +54,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(slotsQuerySchema, "query"),
    AppointmentController.slots,
   );
@@ -63,7 +63,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(idParamSchema, "params"),
    AppointmentController.getAppointment,
   );
@@ -72,7 +72,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("patient"),
+   roleGuard("patient"),
    validate(appointmentBodySchema),
    AppointmentController.create,
   );
@@ -81,7 +81,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(idParamSchema, "params"),
    validate(appointmentUpdateSchema),
    guardAppointmentUpdate,
@@ -92,7 +92,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    acceptAppointment,
    AppointmentController.accept,
@@ -102,7 +102,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    confirmAppointment,
    AppointmentController.confirm,
@@ -112,7 +112,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(idParamSchema, "params"),
    validate(appointmentRescheduleSchema),
    rescheduleAppointment,
@@ -123,7 +123,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    completeAppointment,
    AppointmentController.done,
@@ -133,7 +133,7 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    cancelAppointment,
    AppointmentController.cancel,
@@ -143,11 +143,12 @@ class AppointmentRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(idParamSchema, "params"),
    AppointmentController.remove,
   );
  }
 }
 
-export default new AppointmentRouter().router;
+const appointmentRouter = new AppointmentRouter().router;
+export default appointmentRouter;

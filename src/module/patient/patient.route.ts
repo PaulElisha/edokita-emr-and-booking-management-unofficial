@@ -1,6 +1,7 @@
-import { authenticate, withOpenEMR } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate, withOpenEMR } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import PatientController from "@module/patient/patient.controller.ts";
 import {
  patientBodySchema,
@@ -24,7 +25,7 @@ class PatientRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin"),
+   roleGuard("admin"),
    validate(patientListQuerySchema, "query"),
    PatientController.index,
   );
@@ -33,7 +34,7 @@ class PatientRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    PatientController.show,
   );
@@ -42,7 +43,7 @@ class PatientRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin"),
+   roleGuard("admin"),
    validate(patientBodySchema),
    PatientController.create,
   );
@@ -51,7 +52,7 @@ class PatientRouter {
    authenticate,
    validate(authUserSchema, "user"),
    withOpenEMR,
-   requireRole("admin", "patient"),
+   roleGuard("admin", "patient"),
    validate(idParamSchema, "params"),
    validate(patientBodySchema),
    PatientController.update,
@@ -59,4 +60,5 @@ class PatientRouter {
  }
 }
 
-export default new PatientRouter().router;
+const patientRouter = new PatientRouter().router;
+export default patientRouter;

@@ -1,3 +1,4 @@
+/** @format */
 import logger from "@app/logger.ts";
 import { isOpenEMRError } from "@e-dokita/openemr-client";
 import type { NextFunction, Request, Response } from "express";
@@ -15,12 +16,12 @@ function trace(req: Request) {
  };
 }
 
-export function errorHandler(
+const errorHandler = (
  err: unknown,
  req: Request,
  res: Response,
  _next: NextFunction,
-): void {
+): void => {
  if (err instanceof AppError) {
   const level = err.statusCode >= 500 ? "error" : "warn";
   logger[level](
@@ -101,3 +102,5 @@ export function errorHandler(
   },
  });
 }
+
+export default errorHandler;

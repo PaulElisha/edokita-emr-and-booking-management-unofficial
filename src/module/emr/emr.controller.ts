@@ -1,9 +1,9 @@
 /** @format */
 
-import AsyncHandler from "@middleware/async-handler.ts";
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
-import { recordEmrAuthor, type EmrResourceType } from "@module/emr/helper.ts";
+import type { EmrResourceType } from "@module/emr/helper.ts";
 import EmrService, {
  type AllergyInput,
  type ClinicalKind,
@@ -30,10 +30,10 @@ const attribute = (
 ): Promise<void> =>
  id === undefined || id === null || id === ""
   ? Promise.resolve()
-  : recordEmrAuthor(patientId, type, String(id), userId);
+  : EmrService.recordAuthor(patientId, type, String(id), userId);
 
 class EmrController {
- summary = AsyncHandler(
+ summary = asyncHandler(
   async (req: OpenEMRRequest<EmrPatientParam>, res: Response) => {
    const [data, err] = await EmrService.summary(req.params.patientId);
    if (err) throw err;
@@ -41,7 +41,7 @@ class EmrController {
   },
  );
 
- clinical = AsyncHandler(
+ clinical = asyncHandler(
   async (req: OpenEMRRequest<EmrClinicalParam>, res: Response) => {
    const [data, err] = await EmrService.clinical(
     req.params.patientId,
@@ -52,7 +52,7 @@ class EmrController {
   },
  );
 
- vitals = AsyncHandler(
+ vitals = asyncHandler(
   async (req: OpenEMRRequest<EmrPatientParam>, res: Response) => {
    const [data, err] = await EmrService.vitalObservations(req.params.patientId);
    if (err) throw err;
@@ -60,7 +60,15 @@ class EmrController {
   },
  );
 
- observations = AsyncHandler(
+ labs = asyncHandler(
+  async (req: OpenEMRRequest<EmrPatientParam>, res: Response) => {
+   const [data, err] = await EmrService.labObservations(req.params.patientId);
+   if (err) throw err;
+   res.json({ success: true, data });
+  },
+ );
+
+ observations = asyncHandler(
   async (req: OpenEMRRequest<EmrPatientParam>, res: Response) => {
    const category =
     typeof req.query.category === "string" ? req.query.category : undefined;
@@ -73,7 +81,7 @@ class EmrController {
   },
  );
 
- observation = AsyncHandler(
+ observation = asyncHandler(
   async (req: OpenEMRRequest<EmrObservationParam>, res: Response) => {
    const [data, err] = await EmrService.observation(
     req.params.patientId,
@@ -84,7 +92,7 @@ class EmrController {
   },
  );
 
- createObservation = AsyncHandler(
+ createObservation = asyncHandler(
   async (
    req: OpenEMRRequest<EmrPatientParam, unknown, ObservationInput>,
    res: Response,
@@ -104,7 +112,7 @@ class EmrController {
   },
  );
 
- updateObservation = AsyncHandler(
+ updateObservation = asyncHandler(
   async (
    req: OpenEMRRequest<EmrObservationParam, unknown, Partial<ObservationInput>>,
    res: Response,
@@ -118,7 +126,7 @@ class EmrController {
   },
  );
 
- deleteObservation = AsyncHandler(
+ deleteObservation = asyncHandler(
   async (req: OpenEMRRequest<EmrObservationParam>, res: Response) => {
    const [data, err] = await EmrService.deleteObservation(
     req.params.patientId,
@@ -129,7 +137,7 @@ class EmrController {
   },
  );
 
- encounters = AsyncHandler(
+ encounters = asyncHandler(
   async (req: OpenEMRRequest<EmrPatientParam>, res: Response) => {
    const [data, err] = await EmrService.clinical(
     req.params.patientId,
@@ -140,7 +148,7 @@ class EmrController {
   },
  );
 
- encounter = AsyncHandler(
+ encounter = asyncHandler(
   async (req: OpenEMRRequest<EmrEncounterParam>, res: Response) => {
    const [data, err] = await EmrService.encounter(
     req.params.patientId,
@@ -151,7 +159,7 @@ class EmrController {
   },
  );
 
- createEncounter = AsyncHandler(
+ createEncounter = asyncHandler(
   async (
    req: OpenEMRRequest<EmrPatientParam, unknown, CreateEncounterInput>,
    res: Response,
@@ -171,7 +179,7 @@ class EmrController {
   },
  );
 
- recordVitals = AsyncHandler(
+ recordVitals = asyncHandler(
   async (
    req: OpenEMRRequest<EmrEncounterParam, unknown, RecordVitalsInput>,
    res: Response,
@@ -192,7 +200,7 @@ class EmrController {
   },
  );
 
- updateVitals = AsyncHandler(
+ updateVitals = asyncHandler(
   async (
    req: OpenEMRRequest<EmrVitalItemParam, unknown, RecordVitalsInput>,
    res: Response,
@@ -208,7 +216,7 @@ class EmrController {
   },
  );
 
- createCondition = AsyncHandler(
+ createCondition = asyncHandler(
   async (
    req: OpenEMRRequest<EmrPatientParam, unknown, ConditionInput>,
    res: Response,
@@ -228,7 +236,7 @@ class EmrController {
   },
  );
 
- updateCondition = AsyncHandler(
+ updateCondition = asyncHandler(
   async (
    req: OpenEMRRequest<EmrClinicalItemParam, unknown, ConditionInput>,
    res: Response,
@@ -243,7 +251,7 @@ class EmrController {
   },
  );
 
- deleteCondition = AsyncHandler(
+ deleteCondition = asyncHandler(
   async (req: OpenEMRRequest<EmrClinicalItemParam>, res: Response) => {
    const [data, err] = await EmrService.deleteCondition(
     req.params.patientId,
@@ -254,7 +262,7 @@ class EmrController {
   },
  );
 
- createAllergy = AsyncHandler(
+ createAllergy = asyncHandler(
   async (
    req: OpenEMRRequest<EmrPatientParam, unknown, AllergyInput>,
    res: Response,
@@ -274,7 +282,7 @@ class EmrController {
   },
  );
 
- updateAllergy = AsyncHandler(
+ updateAllergy = asyncHandler(
   async (
    req: OpenEMRRequest<EmrClinicalItemParam, unknown, AllergyInput>,
    res: Response,
@@ -289,7 +297,7 @@ class EmrController {
   },
  );
 
- deleteAllergy = AsyncHandler(
+ deleteAllergy = asyncHandler(
   async (req: OpenEMRRequest<EmrClinicalItemParam>, res: Response) => {
    const [data, err] = await EmrService.deleteAllergy(
     req.params.patientId,
@@ -300,7 +308,7 @@ class EmrController {
   },
  );
 
- createMedication = AsyncHandler(
+ createMedication = asyncHandler(
   async (
    req: OpenEMRRequest<EmrPatientParam, unknown, MedicationInput>,
    res: Response,
@@ -320,7 +328,7 @@ class EmrController {
   },
  );
 
- updateMedication = AsyncHandler(
+ updateMedication = asyncHandler(
   async (
    req: OpenEMRRequest<EmrClinicalItemParam, unknown, MedicationInput>,
    res: Response,
@@ -335,7 +343,7 @@ class EmrController {
   },
  );
 
- deleteMedication = AsyncHandler(
+ deleteMedication = asyncHandler(
   async (req: OpenEMRRequest<EmrClinicalItemParam>, res: Response) => {
    const [data, err] = await EmrService.deleteMedication(
     req.params.patientId,
@@ -346,7 +354,7 @@ class EmrController {
   },
  );
 
- createSoapNote = AsyncHandler(
+ createSoapNote = asyncHandler(
   async (
    req: OpenEMRRequest<EmrEncounterParam, unknown, SoapNoteInput>,
    res: Response,
@@ -367,7 +375,7 @@ class EmrController {
   },
  );
 
- updateSoapNote = AsyncHandler(
+ updateSoapNote = asyncHandler(
   async (
    req: OpenEMRRequest<EmrSoapNoteParam, unknown, SoapNoteInput>,
    res: Response,
@@ -383,7 +391,7 @@ class EmrController {
   },
  );
 
- soapNotes = AsyncHandler(
+ soapNotes = asyncHandler(
   async (req: OpenEMRRequest<EmrEncounterParam>, res: Response) => {
    const [data, err] = await EmrService.soapNotes(
     req.params.patientId,
@@ -394,7 +402,7 @@ class EmrController {
   },
  );
 
- soapNote = AsyncHandler(
+ soapNote = asyncHandler(
   async (req: OpenEMRRequest<EmrSoapNoteParam>, res: Response) => {
    const [data, err] = await EmrService.soapNote(
     req.params.patientId,

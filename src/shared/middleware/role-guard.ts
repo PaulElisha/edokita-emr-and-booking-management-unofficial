@@ -1,8 +1,9 @@
+/** @format */
 import { type RoleName } from "@db/schema/role.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { NextFunction, Request, Response } from "express";
 
-export const requireRole =
+const roleGuard =
  (...roles: RoleName[]) =>
  (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user) return next(APIError.unauthorized());
@@ -11,3 +12,5 @@ export const requireRole =
   }
   next();
  };
+
+export default roleGuard;

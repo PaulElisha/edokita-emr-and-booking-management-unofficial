@@ -3,11 +3,12 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { z } from "zod";
+import { Transactional } from "@db/transaction.ts";
 import {
  type MappedClinical,
  type MappedEncounter,
  type MappedProvider,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import {
  buildAllergyPayload,
  buildConditionPayload,
@@ -16,17 +17,22 @@ import {
  buildObservationPayload,
  buildVitalsPayload,
  findEmrAuthorsByPatient,
+ recordEmrAuthor,
+ findMedicationUuid,
  getObservationResource,
+ latestEncounter,
  listObservations,
  searchClinical,
  searchObservations,
+ standardGetOptional,
+ writeStandard,
+ type EmrResourceType,
 } from "@module/emr/helper.ts";
 import type { FhirEncounter } from "@shared/types/fhir.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import APIError from "@error/APIError.ts";
-import AppError from "@error/app-error.ts";
-import HttpStatus from "@enum/http.ts";
-import { toError } from "@shared/error/error.ts";
+import * as APIError from "@error/APIError.ts";
+import asError from "@shared/error/as-error.ts";
+import { patientRef } from "@shared/util/openemr.ts";
 import { resolveEncounterEid } from "@module/patient/helper.ts";
 
 const clinicalKindSchema = z.enum([
@@ -259,34 +265,17 @@ interface ClinicalSummary {
  lastAttended?: LastAttended;
 }
 
-function latestEncounter(items: ClinicalItem[]): MappedEncounter | undefined {
- let latest: MappedEncounter | undefined;
- for (const item of items) {
-  if (!("start" in item) || !item.start) continue;
-  if (!latest?.start || item.start > latest.start) {
-   latest = item;
-   continue;
-  }
-  if (
-   item.start === latest.start &&
-   (item.authoredAt ?? "") > (latest.authoredAt ?? "")
-  ) {
-   latest = item;
-  }
- }
- return latest;
-}
-
-const EMR_UUID_RE =
- /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function patientRef(patientId: string): Record<string, string> {
- return EMR_UUID_RE.test(patientId)
-  ? { patient_uuid: patientId }
-  : { patient_id: patientId };
-}
-
 class EmrService {
+ @Transactional()
+ async recordAuthor(
+  patientId: string,
+  type: EmrResourceType,
+  resourceId: string,
+  authorUserId: string,
+ ): Promise<void> {
+  await recordEmrAuthor(patientId, type, resourceId, authorUserId);
+ }
+
  summary = async (
   patientId: string,
  ): Promise<Result<ClinicalSummary>> => {
@@ -375,8 +364,15 @@ class EmrService {
  vitalObservations = (
   patientId: string,
  ): Promise<Result<ObservationResult>> =>
-  {
+ {
   return searchObservations( patientId, "vital-signs");
+ };
+
+ labObservations = (
+  patientId: string,
+ ): Promise<Result<ObservationResult>> =>
+ {
+  return searchObservations( patientId, "laboratory");
  };
 
  createObservation = async (
@@ -391,7 +387,7 @@ class EmrService {
    );
    return [created[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -407,7 +403,7 @@ class EmrService {
    );
    return [updated[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -423,7 +419,7 @@ class EmrService {
    );
    return [deleted[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -443,7 +439,7 @@ class EmrService {
    if (!encounter) return [null, APIError.notFound("Encounter not found")];
    return [encounter, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -459,7 +455,7 @@ class EmrService {
    );
    return [created[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -481,7 +477,7 @@ class EmrService {
    );
    return [created[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -504,7 +500,7 @@ class EmrService {
    );
    return [updated[0] ?? {}, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -513,7 +509,7 @@ class EmrService {
   input: ConditionInput,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "POST",
    `/api/patient/${patientId}/medical_problem`,
    buildConditionPayload(input),
@@ -526,7 +522,7 @@ class EmrService {
   input: ConditionInput,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "PUT",
    `/api/patient/${patientId}/medical_problem/${itemId}`,
    buildConditionPayload(input),
@@ -538,7 +534,7 @@ class EmrService {
   itemId: string,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "DELETE",
    `/api/patient/${patientId}/medical_problem/${itemId}`,
   );
@@ -549,7 +545,7 @@ class EmrService {
   input: AllergyInput,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "POST",
    `/api/patient/${patientId}/allergy`,
    buildAllergyPayload(input),
@@ -562,7 +558,7 @@ class EmrService {
   input: AllergyInput,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "PUT",
    `/api/patient/${patientId}/allergy/${itemId}`,
    buildAllergyPayload(input),
@@ -574,7 +570,7 @@ class EmrService {
   itemId: string,
  ): Promise<Result<StandardResource>> =>
   {
-  return this.writeStandard(
+  return writeStandard(
    "DELETE",
    `/api/patient/${patientId}/allergy/${itemId}`,
   );
@@ -585,7 +581,7 @@ class EmrService {
   input: MedicationInput,
  ): Promise<Result<StandardResource>> => {
   const pid = patientId;
-  const [created, err] = await this.writeStandard(
+  const [created, err] = await writeStandard(
    "POST",
    `/api/patient/${pid}/medication`,
    buildMedicationPayload(input),
@@ -593,7 +589,7 @@ class EmrService {
   if (err) return [null, err];
   const record = created ?? {};
   if (record.id !== undefined) {
-   const uuid = await this.findMedicationUuid( pid, record.id);
+   const uuid = await findMedicationUuid( pid, record.id);
    if (uuid) return [{ ...record, uuid }, null];
   }
   return [record, null];
@@ -605,7 +601,7 @@ class EmrService {
   input: MedicationInput,
  ): Promise<Result<StandardResource>> => {
   const pid = patientId;
-  return this.writeStandard(
+  return writeStandard(
    "PUT",
    `/api/patient/${pid}/medication/${itemId}`,
    buildMedicationPayload(input),
@@ -617,7 +613,7 @@ class EmrService {
   itemId: string,
  ): Promise<Result<StandardResource>> => {
   const pid = patientId;
-  return this.writeStandard(
+  return writeStandard(
    "DELETE",
    `/api/patient/${pid}/medication/${itemId}`,
   );
@@ -633,7 +629,7 @@ class EmrService {
    encounterId,
   );
   if (ee || !eid) return [null, ee];
-  return this.writeStandard(
+  return writeStandard(
    "POST",
    `/api/patient/${patientId}/encounter/${eid}/soap_note`,
    input,
@@ -651,7 +647,7 @@ class EmrService {
    encounterId,
   );
   if (ee || !eid) return [null, ee];
-  return this.writeStandard(
+  return writeStandard(
    "PUT",
    `/api/patient/${patientId}/encounter/${eid}/soap_note/${noteId}`,
    input,
@@ -668,7 +664,7 @@ class EmrService {
   );
   if (ee || !eid) return [null, ee];
   try {
-   const notes = await this.standardGetOptional<StandardResource>(
+   const notes = await standardGetOptional<StandardResource>(
     `/api/patient/${patientId}/encounter/${eid}/soap_note`,
    );
    const authors = await findEmrAuthorsByPatient(patientId);
@@ -685,7 +681,7 @@ class EmrService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -700,7 +696,7 @@ class EmrService {
   );
   if (ee || !eid) return [null, ee];
   try {
-   const notes = await this.standardGetOptional<StandardResource>(
+   const notes = await standardGetOptional<StandardResource>(
     `/api/patient/${patientId}/encounter/${eid}/soap_note/${noteId}`,
    );
    const note = notes[0];
@@ -714,57 +710,7 @@ class EmrService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
-  }
- };
-
- private standardGetOptional = async <T>(
-  path: string,
- ): Promise<T[]> => {
-  const client = getOpenEMRClient();
-  try {
-   return await client.standard.get<T>(path);
-  } catch (e) {
-   if (e instanceof AppError && e.statusCode === HttpStatus.NOT_FOUND) {
-    return [];
-   }
-   throw e;
-  }
- };
-
- private findMedicationUuid = async (
-  pid: string,
-  listId: unknown,
- ): Promise<string | undefined> => {
-  const client = getOpenEMRClient();
-  try {
-   await client.standard.get(`/api/patient/${pid}/medical_problem`);
-   const meds = await client.standard.get<StandardResource>(
-    `/api/patient/${pid}/medication`,
-   );
-   const match = meds.find((m) => String(m.id) === String(listId));
-   return typeof match?.uuid === "string" ? match.uuid : undefined;
-  } catch {
-   return undefined;
-  }
- };
-
- private writeStandard = async (
-  method: "POST" | "PUT" | "DELETE",
-  path: string,
-  body?: Record<string, unknown>,
- ): Promise<Result<StandardResource>> => {
-  const client = getOpenEMRClient();
-  try {
-   const result =
-    method === "POST"
-     ? await client.standard.post<StandardResource>(path, body ?? {})
-     : method === "PUT"
-       ? await client.standard.put<StandardResource>(path, body ?? {})
-       : await client.standard.delete<StandardResource>(path);
-   return [result[0] ?? {}, null];
-  } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 }

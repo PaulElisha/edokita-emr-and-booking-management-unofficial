@@ -1,3 +1,4 @@
+/** @format */
 import { z } from "zod";
 
 export const countParam = z.coerce.number().int().min(1).max(200).optional();

@@ -1,6 +1,7 @@
-import { authenticate } from "@middleware/auth.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
 import AuthController from "@module/auth/auth.controller.ts";
-import validate from "@middleware/validation.ts";
+import { validate } from "@middleware/validate.ts";
 import { loginSchema, registerSchema } from "@module/auth/auth.service.ts";
 import {
  changePasswordSchema,
@@ -53,4 +54,5 @@ class AuthRouter {
  }
 }
 
-export default new AuthRouter().router;
+const authRouter = new AuthRouter().router;
+export default authRouter;

@@ -1,3 +1,4 @@
+/** @format */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Env, isProd } from "@/env.ts";
 import schema from "@db/schema.ts";

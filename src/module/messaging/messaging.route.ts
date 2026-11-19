@@ -1,6 +1,7 @@
-import { authenticate } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import MessagingController from "@module/messaging/messaging.controller.ts";
 import {
  messageBodySchema,
@@ -23,7 +24,7 @@ class MessagingRouter {
   this.router.use(
    authenticate,
    validate(authUserSchema, "user"),
-   requireRole("admin", "doctor", "lab", "patient"),
+   roleGuard("admin", "doctor", "lab", "patient"),
   );
 
   this.router.get(
@@ -56,4 +57,5 @@ class MessagingRouter {
  }
 }
 
-export default new MessagingRouter().router;
+const messagingRouter = new MessagingRouter().router;
+export default messagingRouter;

@@ -1,3 +1,4 @@
+/** @format */
 const ErrorCodes = () =>
  ({
   AUTH_EMAIL_ALREADY_EXISTS: "AUTH_EMAIL_ALREADY_EXISTS",

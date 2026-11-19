@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
@@ -8,7 +9,7 @@ import DoctorService, {
 } from "@module/doctor/doctor.service.ts";
 
 class DoctorController {
- index = AsyncHandler(
+ index = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, DoctorListQuery>,
    res: Response,
@@ -19,13 +20,13 @@ class DoctorController {
   },
  );
 
- show = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ show = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await DoctorService.get( req.params.id);
   if (err) throw err;
   res.json({ success: true, data });
  });
 
- create = AsyncHandler(
+ create = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreateDoctorInput>,
    res: Response,
@@ -36,7 +37,7 @@ class DoctorController {
   },
  );
 
- myPatients = AsyncHandler(async (req: OpenEMRRequest, res: Response) => {
+ myPatients = asyncHandler(async (req: OpenEMRRequest, res: Response) => {
   const [data, err] = await DoctorService.myPatients(
    req.user.userId,
   );
@@ -44,7 +45,7 @@ class DoctorController {
   res.json({ success: true, data });
  });
 
- update = AsyncHandler(
+ update = asyncHandler(
   async (
    req: OpenEMRRequest<IdParam, unknown, CreateDoctorInput>,
    res: Response,

@@ -1,3 +1,4 @@
+/** @format */
 import { Env } from "@/env.ts";
 import { CompactEncrypt, compactDecrypt } from "jose";
 import { createHash } from "node:crypto";

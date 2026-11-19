@@ -1,3 +1,4 @@
+/** @format */
 import { format } from "date-fns";
 
 export function toDateString(date: Date): string {

@@ -1,3 +1,4 @@
+/** @format */
 import SystemController from "@module/system/system.controller.ts";
 import { Router } from "express";
 
@@ -15,4 +16,5 @@ class SystemRouter {
  }
 }
 
-export default new SystemRouter().router;
+const systemRouter = new SystemRouter().router;
+export default systemRouter;

@@ -10,8 +10,8 @@ import {
  getOpenEMRContext,
  runWithOpenEMR,
 } from "@openemr/context.ts";
-import APIError from "@shared/error/APIError.ts";
-import { getServiceAccountToken, getUserOAuthToken } from "./token.service.ts";
+import * as APIError from "@shared/error/APIError.ts";
+import OpenEMRTokenService from "./token.service.ts";
 
 export type OpenEMRActor =
  | { kind: "service"; site?: string }
@@ -20,7 +20,7 @@ export type OpenEMRActor =
 
 function userTokenProvider(userId: string): AccessTokenProvider {
  return async (force = false) => {
-  const [token, err] = await getUserOAuthToken(userId, force);
+  const [token, err] = await OpenEMRTokenService.getUserOAuthToken(userId, force);
   if (err || !token) {
    throw (
     err ??
@@ -34,7 +34,8 @@ function userTokenProvider(userId: string): AccessTokenProvider {
 }
 
 function serviceTokenProvider(site: string): AccessTokenProvider {
- return (force = false) => getServiceAccountToken(site, force);
+ return (force = false) =>
+  OpenEMRTokenService.getServiceAccountToken(site, force);
 }
 
 export function createOpenEMRClient(actor: OpenEMRActor): OpenEMRClient {

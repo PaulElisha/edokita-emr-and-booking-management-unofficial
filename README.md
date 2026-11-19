@@ -37,8 +37,8 @@ flowchart LR
 ### What the API owns
 
 - Application accounts, roles, password hashes, refresh sessions, and password reset tokens.
-- OpenEMR OAuth tokens and pending authorization state.
-- Per-user OpenEMR account links and encrypted OpenEMR credentials.
+- OpenEMR access tokens, the broker token cache, and account links.
+- Per-user OpenEMR account links (no OpenEMR passwords are stored).
 - Appointment status/reschedule/note overlays that are not written back upstream.
 - Provider working-hours schedules and appointment waitlist entries.
 - Messaging threads, messages, read receipts, and in-app notifications.
@@ -108,11 +108,11 @@ sequenceDiagram
   A->>P: load user + sessionEpoch
   A-->>R: req.user
   R->>O: bind OpenEMR client
-  alt patient
+  alt patient or admin without practitioner link
     O->>E: use service-account token
-  else doctor / admin / lab
-    O->>P: load user OpenEMR tokens
-    O->>E: refresh token if needed
+  else doctor / linked admin / lab
+    O->>P: load cached user OpenEMR token
+    O->>E: exchange assertion if expired
   end
   O-->>R: req.openemr + AsyncLocalStorage
   R->>S: validated input
@@ -154,11 +154,10 @@ sequenceDiagram
 ├── env.ts                         # Environment validation + derived OpenEMR URLs
 ├── src/
 │   ├── config/
-│   │   ├── app/                   # CORS, Helmet, Pino
-│   │   ├── auth/                  # JWT, OAuth2 client, PKCE
+│   │   ├── app/                   # CORS, Helmet, Pino, OpenAPI document
+│   │   ├── auth/                  # JWT signing, JWKS, broker assertions
 │   │   ├── db/                    # Drizzle client, ALS transaction proxy, schemas
-│   │   ├── openemr-client/        # FHIR/Standard client, token provider, ALS context
-│   │   └── swagger/               # OpenAPI document derived from Zod schemas
+│   │   └── openemr-client/        # FHIR/Standard client, token provider, ALS context
 │   ├── module/                    # Domain modules
 │   │   ├── admin/
 │   │   ├── appointment/
@@ -182,7 +181,7 @@ sequenceDiagram
 │       ├── middleware/
 │       ├── schemas/
 │       ├── types/
-│       └── utils/
+│       └── util/
 ├── drizzle/                       # PostgreSQL migrations + metadata
 ├── docker/                        # OpenEMR init helpers and MariaDB config
 ├── openemr/                       # Custom PHP services/controllers + upstream patches
@@ -208,7 +207,7 @@ sequenceDiagram
 
 | Module | Responsibility | Primary data |
 |---|---|---|
-| Auth | Registration, login, refresh, logout, password reset, OpenEMR OAuth | App users, refresh tokens, OpenEMR tokens/state |
+| Auth | Registration, login, refresh, logout, password reset, OpenEMR broker exchange | App users, refresh tokens, OpenEMR tokens |
 | User | Current-user profile and account links | `app_users` |
 | Admin | Dashboard counts, OpenEMR users, facilities | OpenEMR |
 | Doctor | Practitioner CRUD and connected patients | OpenEMR Practitioner |
@@ -222,7 +221,7 @@ sequenceDiagram
 | Waitlist | Earlier-appointment requests | `appointment_waitlist` |
 | Messaging | Patient/staff conversations and read state | `conversation_*`, `thread_reads` |
 | Notification | In-app notifications and unread state | `notifications` |
-| OpenEMR | OAuth connection lifecycle and provisioning | OpenEMR OAuth + app links |
+| OpenEMR | OIDC broker exchange, token cache, and provisioning | OpenEMR access tokens + app links |
 | System | OpenEMR version and capability statement | OpenEMR |
 
 ---
@@ -250,7 +249,7 @@ Signing keys come from:
 |---|---|---|
 | `patient` | Patient self-service | Shared service account; app enforces ownership |
 | `doctor` | Clinical work | Per-user OpenEMR OAuth token |
-| `admin` | Administration and full EMR access | Per-user OpenEMR OAuth token |
+| `admin` | Administration and full EMR access | Per-user token when `openemr.practitionerId` exists; otherwise service account |
 | `lab` | Lab order/result workflow | Per-user OpenEMR OAuth token |
 
 The role is an application concept. It is mapped to OpenEMR scopes when a user connects or is provisioned.
@@ -261,7 +260,7 @@ The role is an application concept. It is mapped to OpenEMR scopes when a user c
 authenticate
   → validate auth user shape
   → withOpenEMR / service account
-  → requireRole(...)
+  → roleGuard(...)
   → validate(input schema)
   → path/resource guards
   → controller
@@ -269,7 +268,7 @@ authenticate
 
 - `authenticate` verifies the JWT, reloads the user, and checks `sessionEpoch`.
 - `withOpenEMR` binds the right OpenEMR client into `req.openemr` and AsyncLocalStorage.
-- `requireRole` handles coarse-grained role checks.
+- `roleGuard` handles coarse-grained role checks.
 - `requireEmrAccess` handles patient ownership, admin bypass, and doctor consent.
 - `requirePatientScope` resolves the patient id from the caller or input for patient-scoped workflows.
 
@@ -313,35 +312,38 @@ Standard API responses are normalized from `{ data: [...] }` envelopes. Standard
 
 ### 7.2 Authentication modes
 
-**Per-user Authorization Code + PKCE + OIDC** is used for staff:
+The integration is a **server-to-server OIDC broker**. There is no browser redirect to
+OpenEMR and no Authorization Code callback route.
 
-- `GET /api/openemr/authorize` creates state/nonce/PKCE verifier with a 10-minute TTL.
-- OpenEMR redirects to `/api/openemr/callback`.
-- The callback exchanges the code, stores tokens, and links `sub` / `fhirUser` to the app user.
-- Refresh uses the stored refresh token and never echoes a narrowed `scope` back to OpenEMR.
-- A 401 from OpenEMR triggers one forced token refresh attempt.
-- Stored OpenEMR refresh links default to a **90-day** expiry when OpenEMR does not return one.
+**Service account**:
 
-**Password grant** is used by the service account:
+- Preferred: `client_credentials` with an RFC 7523 `private_key_jwt` assertion.
+- Fallback: password grant when `OPENEMR_USERNAME` / `OPENEMR_PASSWORD` are set.
+- Used for provisioning, patient-facing routes, and other service operations.
+- Token is cached per process and per site with a 60-second expiry skew.
 
-- Provisioning, system/admin operations, and patient-facing routes.
-- Token is cached per process with a 60-second expiry skew.
-- Patient routes use this token because OpenEMR patient-context writes are not supported in this setup.
+**Per-user broker exchange** is used for staff:
 
-**Credential auto-connect** is used for staff:
+- The API signs a short-lived RS256 assertion for the app user.
+- `POST /api/oidc-broker/token-exchange` verifies the assertion against the API JWKS.
+- The custom module mints an OpenEMR token bound to the matching OpenEMR user UUID.
+- The API stores the token in `openemr_tokens` and re-exchanges on expiry.
+- No OpenEMR refresh token is requested (`offline_access` is omitted).
+- `POST /api/openemr/refresh` forces a fresh exchange.
 
-- Doctor and lab OpenEMR logins are created during registration with a generated password.
-- The password is stored encrypted in PostgreSQL.
-- Login attempts to reuse a valid token, refresh it, or fall back to the stored credentials.
+**Patients** use the service account. OpenEMR patient-context writes are not supported
+in this setup, so the app enforces patient ownership before proxying data.
+
+See `docs/OPENEMR.md` for the full broker design and reference-code mapping.
 
 ### 7.3 Provisioning
 
 | App role | OpenEMR provisioning |
 |---|---|
-| `doctor` | Create OpenEMR login, resolve user by email, store `practitionerId`, store encrypted credentials |
-| `lab` | Create OpenEMR login in the clinical group, resolve user, store credentials |
+| `doctor` | `POST /api/oidc-broker/provision-staff`, store `practitionerId`; no stored password |
+| `lab` | Same broker path, clinical ACL group, store `practitionerId` |
 | `patient` | Create a FHIR Patient, store `patientId` (UUID) and `patientPid` (numeric id) |
-| `admin` | Create an OpenEMR administrator login; failures do not block registration |
+| `admin` | Best-effort broker staff provisioning; failures do not block registration |
 
 Registration creates the OpenEMR identity first, then the app user and session. This is a cross-system workflow with no distributed transaction.
 
@@ -349,10 +351,14 @@ Registration creates the OpenEMR identity first, then the app user and session. 
 
 The local OpenEMR image is built from a digest-pinned upstream image plus:
 
+- The custom OIDC broker module:
+  `openemr/interface/modules/custom_modules/oe-module-oidc-broker/`
 - New PHP files for lab and clinical observation endpoints.
 - Patches against upstream route registration and scope registration.
 
 ```text
+openemr/interface/modules/custom_modules/oe-module-oidc-broker/openemr.bootstrap.php
+openemr/interface/modules/custom_modules/oe-module-oidc-broker/src/OidcBrokerController.php
 openemr/src/Services/LabService.php
 openemr/src/RestControllers/LabRestController.php
 openemr/src/Services/ClinicalObservationService.php
@@ -361,9 +367,15 @@ openemr/patches/0001-add-standard-api-routes.patch
 openemr/patches/0002-register-api-scopes.patch
 ```
 
-`docker/openemr-init.sh` idempotently adds the required lab/observation scopes to the registered OAuth client. Run `npm run openemr:scopes` after the client exists.
+The broker module registers:
 
-> See `docs/OPENEMR.md` for deeper OpenEMR setup and troubleshooting notes.
+- `POST /api/oidc-broker/provision-staff`
+- `POST /api/oidc-broker/token-exchange`
+- Scopes `user/provision-staff.c` and `user/token-exchange.c`
+
+`docker/openemr-init.sh` enables the module, registers the API JWKS, and idempotently adds the required scopes to the registered OAuth client. Run `npm run openemr:scopes` after the client exists.
+
+> See `docs/OPENEMR.md` for the full setup, broker flow, reference-code mapping, and troubleshooting notes.
 
 ---
 
@@ -392,7 +404,6 @@ erDiagram
   APP_USERS ||--o{ REFRESH_TOKENS : owns
   APP_USERS ||--o{ PASSWORD_RESET_TOKENS : owns
   APP_USERS ||--o| OPENEMR_TOKENS : connects
-  APP_USERS ||--o{ OPENEMR_AUTH_STATES : starts
   APP_USERS ||--o{ NOTIFICATIONS : receives
   APP_USERS ||--o{ CONVERSATION_THREADS : creates
   APP_USERS ||--o{ CONVERSATION_MESSAGES : sends
@@ -439,7 +450,7 @@ POST /api/auth/register
 
 POST /api/auth/login
   → verify Argon2 password
-  → opportunistically connect/refresh OpenEMR
+  → exchange a signed user assertion for an OpenEMR token
   → issue fresh session
 ```
 
@@ -537,7 +548,7 @@ Services return:
 type Result<T, U = Error> = [T | null, null | U];
 ```
 
-The success value and error are mutually exclusive. Controllers unwrap the tuple and throw the error; `AsyncHandler` forwards rejected promises to the central error handler.
+The success value and error are mutually exclusive. Controllers unwrap the tuple and throw the error; `asyncHandler` forwards rejected promises to the central error handler.
 
 ### 10.3 API surface
 
@@ -559,7 +570,7 @@ The success value and error are mutually exclusive. Controllers unwrap the tuple
 | `/api/waitlist` | Earlier-appointment requests | Admin, doctor, patient |
 | `/api/conversations` | Patient/staff messaging | All authenticated roles |
 | `/api/notifications` | In-app notifications | All authenticated roles |
-| `/api/openemr` | OpenEMR OAuth connection | Authenticated staff |
+| `/api/openemr` | Broker token refresh and upstream ping | Authenticated staff |
 
 Interactive documentation is served at:
 
@@ -582,14 +593,18 @@ withTransaction(fn)
   → otherwise open one and run fn inside ALS
 ```
 
-`@Transactional()` is applied only to **DB-only private methods**:
+`@Transactional()` is applied to public write methods across the domain services, including
+auth registration/login, appointments, EMR access, messaging, notifications, schedules,
+users, labs, and EMR authorship.
 
-- Auth: registered-user creation, session rotation, password changes, password reset, logout.
-- Messaging: message persistence.
-- OpenEMR: token/connection persistence.
-- Schedule: schedule replacement.
+Current caveat: some decorated public methods call OpenEMR while the PostgreSQL
+transaction is open. A PostgreSQL transaction cannot roll back an upstream OpenEMR
+write, and holding a transaction during network I/O increases lock time. Treat this as
+known technical debt: do not add new network calls inside transactional methods, and
+prefer moving DB-only writes into a transaction while keeping external I/O outside it.
 
-Public methods keep their `Result` error contract; private decorated methods throw so the transaction rolls back.
+Public methods keep their `Result` error contract; thrown errors roll back the
+transaction.
 
 ### 11.2 Consistency boundaries
 
@@ -613,7 +628,7 @@ There is currently no outbox, saga coordinator, or compensation job. Any workflo
 - Hashed refresh tokens with rotation and revocation.
 - `sessionEpoch` invalidation.
 - Hashed, single-use password reset tokens.
-- OpenEMR credentials encrypted at rest with JWE (`A256GCM`), key derived from `TOKEN_ENCRYPTION_KEY` or JWT private key.
+- No OpenEMR passwords are stored; staff tokens are minted through the broker.
 - Role and resource authorization middleware.
 - Patient-approved EMR access with expiry.
 - Zod validation at the HTTP boundary.
@@ -622,7 +637,7 @@ There is currently no outbox, saga coordinator, or compensation job. Any workflo
 
 ### Security boundaries and cautions
 
-- **OpenEMR tokens are stored as plaintext** in `openemr_tokens`; only the stored OpenEMR password is encrypted.
+- **OpenEMR tokens are stored as plaintext** in `openemr_tokens`. Add encryption at rest before treating the database as low-trust.
 - **Patient access is enforced in application code**, not by a patient-scoped OpenEMR token. The service account is broad, so any authorization bug is high impact.
 - **Admin bypasses EMR consent** by design.
 - **Doctor EMR access is application-level consent**, not a reduced OpenEMR scope.
@@ -652,19 +667,21 @@ Environment is validated by Zod in `env.ts`. `APP_STAGE` selects the env file:
 | `LOG_LEVEL` | Pino log level |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `OPENEMR_URL` | OpenEMR site root; all API/OAuth URLs derive from it |
-| `OPENEMR_CLIENT_ID` | Registered OAuth client id |
-| `OPENEMR_CLIENT_SECRET` | OAuth client secret |
-| `OPENEMR_USERNAME` / `OPENEMR_PASSWORD` | Service-account credentials |
-| `OPENEMR_ACCESS_TOKEN` | Optional seeded service token |
-| `OPENEMR_REDIRECT_URI` | Must exactly match the registered callback |
-| `FRONTEND_URL` | OAuth callback redirect target |
+| `OPENEMR_CLIENT_ID` | Registered OAuth client id, also the broker assertion client |
+| `OPENEMR_CLIENT_SECRET` | Only for the legacy password-grant service account |
+| `OPENEMR_USERNAME` / `OPENEMR_PASSWORD` | Optional legacy service-account fallback; leave blank for `private_key_jwt` |
+| `OPENEMR_ACCESS_TOKEN` | Compatibility field; unused by the broker flow |
+| `OPENEMR_DEFAULT_SITE` | Default OpenEMR site when a user has no `clinicId` |
+| `OPENEMR_REDIRECT_URI` | Compatibility field; unused by the broker flow |
+| `EDOKITA_JWKS_URL` | JWKS URL the OpenEMR broker module fetches |
+| `FRONTEND_URL` | Frontend base URL (compatibility config) |
 | `OPENEMR_DEFAULT_APPOINTMENT_CATEGORY` | Default visit category |
 | `OPENEMR_DEFAULT_FACILITY` | Default facility id |
 | `OPENEMR_DEFAULT_BILLING_LOCATION` | Default billing location |
 | `OPENEMR_WORKING_HOURS_START` / `_END` | Fallback provider working hours |
 | `EMR_ACCESS_TTL_HOURS` | EMR consent lifetime; default `24` |
 | `APP_JWT_PRIVATE_KEY` / `APP_JWT_PUBLIC_KEY` | Optional inline PEM keys |
-| `TOKEN_ENCRYPTION_KEY` | Secret material for credential encryption |
+| `TOKEN_ENCRYPTION_KEY` | Secret material for the legacy `encryptSecret` helper |
 
 ### Local Docker credentials
 
@@ -688,8 +705,8 @@ Environment is validated by Zod in `env.ts`. `APP_STAGE` selects the env file:
 
 ```bash
 cp .env.example .env
-# Fill in database passwords, OpenEMR credentials, OAuth client secret,
-# and JWT/encryption key material.
+# Fill in database passwords, OpenEMR OAuth client values, JWKS URL,
+# and JWT key material.
 
 npm install
 docker compose up -d
@@ -703,10 +720,11 @@ The API starts on `http://localhost:8000`. Swagger is at `http://localhost:8000/
 
 1. Wait for OpenEMR at `http://localhost:8400`.
 2. Register an OAuth client in **Administration → System → API Clients**.
-3. Set its redirect URI to `OPENEMR_REDIRECT_URI`.
-4. Register the required FHIR/Standard/lab/observation scopes.
-5. Copy the client id/secret into `.env`.
-6. Run:
+3. Register the API JWKS (`EDOKITA_JWKS_URL`) or an inline `jwks` value; there is no callback redirect.
+4. Enable the `oe-module-oidc-broker` module.
+5. Register the required FHIR/Standard/lab/observation/broker scopes.
+6. Copy the client id (and secret only for the legacy fallback) into `.env`.
+7. Run:
 
 ```bash
 npm run openemr:scopes
@@ -744,7 +762,8 @@ npm start
 - Provide all required environment variables.
 - Mount or inject the JWT keypair.
 - Deploy the custom OpenEMR image or point `OPENEMR_URL` at an equivalent instance.
-- Register the OAuth client and run `npm run openemr:scopes`.
+- Register the OAuth client, set `EDOKITA_JWKS_URL`, and run `npm run openemr:scopes`.
+- Ensure the OpenEMR container can reach the API JWKS over HTTPS.
 - Put the API behind TLS and restrict direct network access to OpenEMR/MariaDB.
 - Configure CORS for the deployed frontend origins.
 - Configure or disable Swagger exposure for the target environment.
@@ -811,7 +830,9 @@ There is currently no test suite or CI configuration in this repository. Changes
 | Broad service account | Patient authorization bugs are high impact | App-level patient scoping |
 | No rate limiting/lockout/MFA | Brute-force and abuse exposure | Not implemented |
 | CORS omits `PATCH` | Browser preflight can fail for PATCH endpoints | `cors.ts` allows GET/POST/PUT/DELETE |
-| OpenEMR admin form scraping | Fragile across OpenEMR upgrades | `admin-ui.ts` uses HTML forms/CSRF |
+| Broker depends on JWKS reachability | Staff token exchange fails if OpenEMR cannot fetch JWKS | `EDOKITA_JWKS_URL` must be stable and reachable |
+| Custom broker module drift | OpenEMR upgrades can break routes/scopes | Re-test module after upgrades |
+| Transaction includes network I/O | Locks are held during OpenEMR calls; upstream writes cannot roll back | Known debt in decorated public methods |
 | Upstream HTML/route changes | Custom patches may fail on upgrade | Manual regeneration required |
 | No explicit upstream timeout | A slow OpenEMR can hold requests open | Node `fetch` without timeout |
 | Best-effort notifications | Lost notifications on failure | Errors logged, not retried |
@@ -828,7 +849,7 @@ When adding a domain module:
 2. Add Zod request/query/param schemas.
 3. Implement a service returning `Result<T>`.
 4. Keep OpenEMR access through `getOpenEMRClient()`.
-5. Add a thin controller using `AsyncHandler`.
+5. Add a thin controller using `asyncHandler`.
 6. Add a router with `authenticate`, validation, role guards, and `withOpenEMR` when needed.
 7. Mount the router in `app.ts`.
 8. Add Swagger paths and request schemas.
@@ -838,8 +859,8 @@ Rules to preserve:
 
 - Do not call OpenEMR directly from controllers.
 - Do not pass the OpenEMR client through service signatures; bind it into request context.
-- Do not wrap network calls in PostgreSQL transactions.
-- Use `@Transactional()` only on DB-only methods that throw on failure.
+- Do not add new network calls inside `@Transactional()` methods.
+- Prefer DB-only transactions; existing decorated public methods with network I/O are known debt.
 - Keep patient ownership and EMR consent checks at the route/middleware boundary.
 - Keep response envelopes and error codes consistent.
 
@@ -863,8 +884,8 @@ Rules to preserve:
 
 ## 20. Related documentation
 
-- `docs/OPENEMR.md` — OpenEMR setup, OAuth behavior, scopes, and integration gotchas.
+- `docs/OPENEMR.md` — canonical OIDC broker guide: setup, flows, reference-code mapping, third-party backend integration, troubleshooting.
 - `docs/CUSTOM_HELPERS.md` — history of custom helpers replaced by external packages.
-- `src/config/swagger/swagger.ts` — generated OpenAPI route documentation.
+- `src/config/app/swagger.ts` — generated OpenAPI route documentation.
 - `app.ts` — authoritative route mounting.
 - `src/config/db/schema/` — authoritative PostgreSQL schema.

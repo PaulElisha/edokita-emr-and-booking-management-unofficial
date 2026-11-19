@@ -1,6 +1,7 @@
-import { authenticate } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import ScheduleController from "@module/schedule/schedule.controller.ts";
 import {
  practitionerParamSchema,
@@ -22,13 +23,13 @@ class ScheduleRouter {
 
   this.router.get(
    "/:practitionerId",
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(practitionerParamSchema, "params"),
    ScheduleController.list,
   );
   this.router.put(
    "/:practitionerId",
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(practitionerParamSchema, "params"),
    validate(scheduleBodySchema),
    ScheduleController.updateSchedule,
@@ -36,4 +37,5 @@ class ScheduleRouter {
  }
 }
 
-export default new ScheduleRouter().router;
+const scheduleRouter = new ScheduleRouter().router;
+export default scheduleRouter;

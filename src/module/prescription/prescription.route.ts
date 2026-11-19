@@ -1,7 +1,8 @@
-import { authenticate, withOpenEMR } from "@middleware/auth.ts";
+/** @format */
+import { authenticate, withOpenEMR } from "@middleware/authenticate.ts";
 import { requirePatientScope } from "@middleware/patient-scope.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import PrescriptionController from "@module/prescription/prescription.controller.ts";
 import {
  prescriptionBodySchema,
@@ -27,26 +28,26 @@ class PrescriptionRouter {
 
   this.router.get(
    "/",
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(prescriptionListQuerySchema, "query"),
    requirePatientScope("query"),
    PrescriptionController.list,
   );
   this.router.get(
    "/:id",
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    PrescriptionController.get,
   );
   this.router.post(
    "/",
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(prescriptionBodySchema),
    PrescriptionController.create,
   );
   this.router.delete(
    "/:id",
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(idParamSchema, "params"),
    validate(deleteQuerySchema, "query"),
    PrescriptionController.remove,
@@ -54,4 +55,5 @@ class PrescriptionRouter {
  }
 }
 
-export default new PrescriptionRouter().router;
+const prescriptionRouter = new PrescriptionRouter().router;
+export default prescriptionRouter;

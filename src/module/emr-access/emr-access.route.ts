@@ -1,8 +1,8 @@
 /** @format */
 
-import { authenticate } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+import { authenticate } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import EmrAccessController from "@module/emr-access/emr-access.controller.ts";
 import {
  emrAccessPatientParamSchema,
@@ -26,7 +26,7 @@ class EmrAccessRouter {
    "/:patientId/requests",
    authenticate,
    validate(authUserSchema, "user"),
-   requireRole("doctor"),
+   roleGuard("doctor"),
    validate(emrAccessPatientParamSchema, "params"),
    validate(emrAccessRequestSchema),
    EmrAccessController.request,
@@ -35,14 +35,14 @@ class EmrAccessRouter {
    "/requests",
    authenticate,
    validate(authUserSchema, "user"),
-   requireRole("patient"),
+   roleGuard("patient"),
    EmrAccessController.list,
   );
   this.router.patch(
    "/requests/:requestId",
    authenticate,
    validate(authUserSchema, "user"),
-   requireRole("patient"),
+   roleGuard("patient"),
    validate(emrAccessRequestParamSchema, "params"),
    validate(emrAccessReviewSchema),
    EmrAccessController.review,
@@ -50,4 +50,5 @@ class EmrAccessRouter {
  }
 }
 
-export default new EmrAccessRouter().router;
+const emrAccessRouter = new EmrAccessRouter().router;
+export default emrAccessRouter;

@@ -1,3 +1,4 @@
+/** @format */
 import type { HttpStatusCodeType } from "@enum/http.ts";
 import type { ErrorCodeType } from "@enum/error-code.ts";
 

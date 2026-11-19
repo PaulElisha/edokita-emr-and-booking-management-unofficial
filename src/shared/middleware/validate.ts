@@ -1,9 +1,10 @@
+/** @format */
 import type { NextFunction, Request, Response } from "express";
 import type { ZodType } from "zod";
 
 type ValidationSource = "body" | "params" | "query" | "user";
 
-const validate = <T extends ZodType>(
+export const validate = <T extends ZodType>(
  schema: T,
  source: ValidationSource = "body",
 ) => {
@@ -22,4 +23,3 @@ const validate = <T extends ZodType>(
  };
 };
 
-export default validate;

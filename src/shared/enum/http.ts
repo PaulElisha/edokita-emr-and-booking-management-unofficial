@@ -1,3 +1,4 @@
+/** @format */
 const HttpConfig = () =>
  ({
   OK: 200,

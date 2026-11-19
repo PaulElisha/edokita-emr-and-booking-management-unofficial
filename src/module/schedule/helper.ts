@@ -1,9 +1,11 @@
+/** @format */
 import { db } from "@db/db.ts";
 import { providerSchedules } from "@db/schema/appointment.ts";
 import { OpenEMR } from "@/env.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { and, eq } from "drizzle-orm";
+import type { UpdateScheduleInput } from "@module/schedule/schedule.service.ts";
 
 export interface ScheduleEntry {
  id: string;
@@ -70,6 +72,26 @@ export async function resolveWorkingHours(
    null,
   ];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
+ }
+}
+
+export async function replaceSchedule(
+ practitionerId: string,
+ input: UpdateScheduleInput,
+): Promise<void> {
+ await db
+  .delete(providerSchedules)
+  .where(eq(providerSchedules.practitionerId, practitionerId));
+ if (input.entries.length > 0) {
+  await db.insert(providerSchedules).values(
+   input.entries.map((e) => ({
+    practitionerId,
+    weekday: e.weekday,
+    startTime: e.startTime,
+    endTime: e.endTime,
+    slotMinutes: e.slotMinutes ?? 30,
+   })),
+  );
  }
 }
