@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { Request, Response } from "express";
 import ScheduleService, {
  type PractitionerParam,
@@ -6,7 +7,7 @@ import ScheduleService, {
 } from "@module/schedule/schedule.service.ts";
 
 class ScheduleController {
- list = AsyncHandler(
+ list = asyncHandler(
   async (req: Request<PractitionerParam>, res: Response) => {
    const [data, err] = await ScheduleService.list(
     req.params.practitionerId,
@@ -16,7 +17,7 @@ class ScheduleController {
   },
  );
 
- updateSchedule = AsyncHandler(
+ updateSchedule = asyncHandler(
   async (
    req: Request<PractitionerParam, unknown, UpdateScheduleInput>,
    res: Response,

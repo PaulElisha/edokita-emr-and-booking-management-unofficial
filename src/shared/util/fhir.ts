@@ -1,3 +1,4 @@
+/** @format */
 export interface ContactPoint {
  system: "phone" | "email";
  value: string;

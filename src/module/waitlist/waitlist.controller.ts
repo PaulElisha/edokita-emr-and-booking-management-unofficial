@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { AuthRequest } from "@shared/http.ts";
 import type { Response } from "express";
@@ -8,7 +9,7 @@ import WaitlistService, {
 } from "@module/waitlist/waitlist.service.ts";
 
 class WaitlistController {
- list = AsyncHandler(
+ list = asyncHandler(
   async (
    req: AuthRequest<unknown, unknown, unknown, WaitlistQuery>,
    res: Response,
@@ -19,7 +20,7 @@ class WaitlistController {
   },
  );
 
- create = AsyncHandler(
+ create = asyncHandler(
   async (
    req: AuthRequest<unknown, unknown, CreateWaitlistInput>,
    res: Response,
@@ -30,7 +31,7 @@ class WaitlistController {
   },
  );
 
- remove = AsyncHandler(async (req: AuthRequest<IdParam>, res: Response) => {
+ remove = asyncHandler(async (req: AuthRequest<IdParam>, res: Response) => {
   const [data, err] = await WaitlistService.remove(
    req.params.id,
    req.user,

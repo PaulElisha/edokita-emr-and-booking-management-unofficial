@@ -3,7 +3,7 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { OpenEMR } from "@/env.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { QueryValue } from "@e-dokita/openemr-client";
 import type {
  AppointmentListQuery,
@@ -12,19 +12,19 @@ import type {
 } from "@module/appointment/appointment.service.ts";
 import type { FhirAppointment } from "@shared/types/fhir.ts";
 import type { Result } from "@shared/types.ts";
-import { toDateString, toTimeString } from "@shared/utils/date.ts";
+import { toDateString, toTimeString } from "@shared/util/date.ts";
 import {
  addMinutes,
  differenceInSeconds,
  isValid,
 } from "date-fns";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 import {
  mapAppointment,
  type MappedAppointment,
  type MappedParticipant,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import { getOverrides, overrideIsInactive } from "@module/appointment/overlay.ts";
 import type { PublicUser } from "@module/user/helper.ts";
 
@@ -107,7 +107,7 @@ export async function resolveProviderId(
   if (!match?.id) return [null, APIError.badRequest("Invalid doctorId")];
   return [String(match.id), null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -154,7 +154,7 @@ export async function fetchBookedWindows(
 
   return [windows, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -189,7 +189,7 @@ export async function assertNoConflict(
   }
   return [undefined, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -209,7 +209,7 @@ export async function findAppointment(
   );
   return [mapAppointment(appointment), null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 

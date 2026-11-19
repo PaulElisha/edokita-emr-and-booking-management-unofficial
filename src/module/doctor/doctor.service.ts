@@ -6,13 +6,13 @@ import {
  mapPatient,
  mapPractitioner,
  type MappedPractitioner,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import {
  createdResourceId,
  type OpenEMRCreateResult,
  type QueryValue,
 } from "@e-dokita/openemr-client";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import {
  applyPractitionerProfile,
  buildDoctorResource,
@@ -25,10 +25,10 @@ import {
 } from "@shared/schemas/common.ts";
 import type { FhirPatient, FhirPractitioner } from "@shared/types/fhir.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { findConnectedPatientIds } from "@module/doctor/helper.ts";
 import type { PatientListResult } from "@module/patient/patient.service.ts";
-import { chunk } from "@shared/utils/array.ts";
+import { chunk } from "@shared/util/array.ts";
 import { z } from "zod";
 
 const PATIENT_ID_CHUNK = 50;
@@ -89,7 +89,7 @@ class DoctorService {
 
    return [{ total: bundle.total ?? items.length, items }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -102,7 +102,7 @@ class DoctorService {
    const profiles = await fetchPractitionerProfiles();
    return [applyPractitionerProfile(mapPractitioner(doctor), profiles), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -132,7 +132,7 @@ class DoctorService {
     null,
    ];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -150,7 +150,7 @@ class DoctorService {
    const profiles = await fetchPractitionerProfiles();
    return [applyPractitionerProfile(mapPractitioner(updated), profiles), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -178,7 +178,7 @@ class DoctorService {
     .map(mapPatient);
    return [{ total: items.length, items }, null];
   } catch (e) {
-   return [null, toError(e, "myPatients")];
+   return [null, asError(e, "myPatients")];
   }
  };
 }

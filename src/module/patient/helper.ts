@@ -2,14 +2,12 @@
 
 import { getOpenEMRClient } from "@openemr/context.ts";
 
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { CreatePatientInput } from "@module/patient/patient.service.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
-import { buildContactPoints, buildHumanName } from "@shared/utils/fhir.ts";
-
-const UUID_RE =
- /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import asError from "@shared/error/as-error.ts";
+import { buildContactPoints, buildHumanName } from "@shared/util/fhir.ts";
+import { isUuid } from "@shared/util/uuid.ts";
 
 export async function resolveEncounterEid(
  patientId: string,
@@ -18,7 +16,7 @@ export async function resolveEncounterEid(
  const client = getOpenEMRClient();
  try {
   if (/^\d+$/.test(encounterUuid)) return [encounterUuid, null];
-  if (!UUID_RE.test(encounterUuid)) return [encounterUuid, null];
+  if (!isUuid(encounterUuid)) return [encounterUuid, null];
   const encounters = await client.standard.get<Record<string, unknown>>(
    `/api/patient/${patientId}/encounter`,
   );
@@ -32,7 +30,7 @@ export async function resolveEncounterEid(
   }
   return [String(eid), null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 

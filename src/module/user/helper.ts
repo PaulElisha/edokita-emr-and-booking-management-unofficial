@@ -4,9 +4,9 @@ import { db as defaultDb } from "@db/db.ts";
 import type { DbClient } from "@db/transaction.ts";
 import { roles, roleSchema, type UserRole } from "@db/schema/role.ts";
 import { users } from "@db/schema/user.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { Result } from "@shared/types.ts";
-import { setDefined } from "@shared/utils/object.ts";
+import { setDefined } from "@shared/util/object.ts";
 import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 

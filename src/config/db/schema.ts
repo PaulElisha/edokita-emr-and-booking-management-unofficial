@@ -1,3 +1,4 @@
+/** @format */
 import { users } from "./schema/user.ts";
 import { roles } from "./schema/role.ts";
 import { openemrTokens } from "./schema/openemr.ts";

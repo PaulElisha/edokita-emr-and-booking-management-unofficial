@@ -4,9 +4,10 @@ import { Env } from "@/env.ts";
 import { db } from "@db/db.ts";
 import { emrAccessRequests } from "@db/schema/emr.ts";
 import { users } from "@db/schema/user.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { AuthUser } from "@module/user/helper.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
+import { Transactional } from "@db/transaction.ts";
 import type { ListResult, Result } from "@shared/types.ts";
 import { and, desc, eq, gt, or } from "drizzle-orm";
 import { z } from "zod";
@@ -45,11 +46,12 @@ interface MappedEmrAccessRequest extends AccessRequestRow {
 const ttlMs = Env.EMR_ACCESS_TTL_HOURS * 60 * 60 * 1000;
 
 class EmrAccessService {
- request = async (
+ @Transactional()
+ async request(
   patientId: string,
   user: AuthUser,
   input: EmrAccessRequestInput,
- ): Promise<Result<AccessRequestRow>> => {
+ ): Promise<Result<AccessRequestRow>> {
   try {
    const now = new Date();
    const [existing] = await db
@@ -80,12 +82,12 @@ class EmrAccessService {
      reason: input.reason,
     })
     .returning();
-   if (!row) return [null, toError("Failed to create EMR access request")];
+   if (!row) return [null, asError("Failed to create EMR access request")];
    return [row, null];
   } catch (e) {
-   return [null, toError(e, "requestEmrAccess")];
+   return [null, asError(e, "requestEmrAccess")];
   }
- };
+ }
 
  list = async (
   user: AuthUser,
@@ -126,15 +128,16 @@ class EmrAccessService {
    }));
    return [{ total: items.length, items }, null];
   } catch (e) {
-   return [null, toError(e, "listEmrAccessRequests")];
+   return [null, asError(e, "listEmrAccessRequests")];
   }
  };
 
- review = async (
+ @Transactional()
+ async review(
   requestId: string,
   user: AuthUser,
   input: EmrAccessReviewInput,
- ): Promise<Result<AccessRequestRow>> => {
+ ): Promise<Result<AccessRequestRow>> {
   try {
    const patientId = user.openemr.patientId;
    if (!patientId) {
@@ -175,32 +178,31 @@ class EmrAccessService {
    if (!existing) return [null, APIError.notFound("Access request not found")];
    return [null, APIError.conflict("Access request has already been reviewed")];
   } catch (e) {
-   return [null, toError(e, "reviewEmrAccessRequest")];
+   return [null, asError(e, "reviewEmrAccessRequest")];
   }
- };
-}
-
-export async function hasEmrAccess(
- doctorUserId: string,
- patientId: string,
-): Promise<Result<boolean>> {
- try {
-  const [row] = await db
-   .select({ id: emrAccessRequests.id })
-   .from(emrAccessRequests)
-   .where(
-    and(
-     eq(emrAccessRequests.doctorUserId, doctorUserId),
-     eq(emrAccessRequests.patientId, patientId),
-     eq(emrAccessRequests.status, "approved"),
-     gt(emrAccessRequests.expiresAt, new Date()),
-    ),
-   )
-   .limit(1);
-  return [Boolean(row), null];
- } catch (e) {
-  return [null, toError(e, "hasEmrAccess")];
  }
+  async hasAccess(
+   doctorUserId: string,
+   patientId: string,
+  ): Promise<Result<boolean>> {
+   try {
+    const [row] = await db
+     .select({ id: emrAccessRequests.id })
+     .from(emrAccessRequests)
+     .where(
+      and(
+       eq(emrAccessRequests.doctorUserId, doctorUserId),
+       eq(emrAccessRequests.patientId, patientId),
+       eq(emrAccessRequests.status, "approved"),
+       gt(emrAccessRequests.expiresAt, new Date()),
+      ),
+     )
+     .limit(1);
+    return [Boolean(row), null];
+   } catch (e) {
+    return [null, asError(e, "hasEmrAccess")];
+   }
+  }
 }
 
 export default new EmrAccessService();

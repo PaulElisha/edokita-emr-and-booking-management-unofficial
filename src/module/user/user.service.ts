@@ -1,5 +1,7 @@
+/** @format */
 import { getTokens } from "@module/openemr/token.store.ts";
 import type { Result } from "@shared/types.ts";
+import { Transactional } from "@db/transaction.ts";
 import {
  findUserById,
  updateUser,
@@ -37,14 +39,15 @@ class UserService {
   ];
  };
 
- update = async (
+ @Transactional()
+ async update(
   userId: string,
   input: UpdateUserInput,
- ): Promise<Result<UserProfile>> => {
+ ): Promise<Result<UserProfile>> {
   const [, err] = await updateUser(userId, input);
   if (err) return [null, err];
   return await this.profile(userId);
- };
+ }
 }
 
 export default new UserService();

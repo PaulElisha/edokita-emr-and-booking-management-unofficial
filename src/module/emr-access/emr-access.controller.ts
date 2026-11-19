@@ -1,6 +1,6 @@
 /** @format */
 
-import AsyncHandler from "@middleware/async-handler.ts";
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
 import EmrAccessService, {
@@ -11,7 +11,7 @@ import EmrAccessService, {
 } from "@module/emr-access/emr-access.service.ts";
 
 class EmrAccessController {
- request = AsyncHandler(
+ request = asyncHandler(
   async (
    req: OpenEMRRequest<EmrAccessPatientParam, unknown, EmrAccessRequestInput>,
    res: Response,
@@ -26,13 +26,13 @@ class EmrAccessController {
   },
  );
 
- list = AsyncHandler(async (req: OpenEMRRequest, res: Response) => {
+ list = asyncHandler(async (req: OpenEMRRequest, res: Response) => {
   const [data, err] = await EmrAccessService.list(req.user);
   if (err) throw err;
   res.json({ success: true, data });
  });
 
- review = AsyncHandler(
+ review = asyncHandler(
   async (
    req: OpenEMRRequest<EmrAccessRequestParam, unknown, EmrAccessReviewInput>,
    res: Response,

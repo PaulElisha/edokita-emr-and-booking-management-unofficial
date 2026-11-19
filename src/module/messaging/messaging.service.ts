@@ -8,18 +8,19 @@ import {
  conversationThreads,
  threadReads,
 } from "@db/schema/messaging.ts";
-import {
- findUserByPatientId,
- findUserByPractitionerId,
-} from "@module/user/helper.ts";
 import type { PublicUser } from "@module/user/helper.ts";
-import { notifyMany } from "@module/notification/notification.service.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import { countParam } from "@shared/schemas/common.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
-import { unique } from "@shared/utils/array.ts";
+import asError from "@shared/error/as-error.ts";
 import { asc, desc, eq, or } from "drizzle-orm";
+import {
+ loadThread,
+ notifyRecipients,
+ persistMessage,
+ type MessageRow,
+ type ThreadRow,
+} from "@module/messaging/helper.ts";
 
 export const threadBodySchema = z.object({
  patientId: z.string().optional(),
@@ -37,22 +38,6 @@ export const threadListQuerySchema = z.object({
  _count: countParam.default(100),
 });
 export type ThreadListQuery = z.infer<typeof threadListQuerySchema>;
-
-type ThreadRow = typeof conversationThreads.$inferSelect;
-type MessageRow = typeof conversationMessages.$inferSelect;
-
-function canAccess(thread: ThreadRow, user: PublicUser): boolean {
- if (user.role === "admin") return true;
- if (thread.createdBy === user.id) return true;
- if (user.openemr.patientId && thread.patientId === user.openemr.patientId)
-  return true;
- if (
-  user.openemr.practitionerId &&
-  thread.practitionerId === user.openemr.practitionerId
- )
-  return true;
- return false;
-}
 
 class MessagingService {
  listThreads = async (
@@ -86,14 +71,15 @@ class MessagingService {
     .limit(query._count);
    return [{ total: rows.length, items: rows }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
- createThread = async (
+ @Transactional()
+ async createThread(
   input: CreateThreadInput,
   user: PublicUser,
- ): Promise<Result<ThreadRow>> => {
+ ): Promise<Result<ThreadRow>> {
   try {
    const patientId = user.openemr.patientId ?? input.patientId;
    const practitionerId = user.openemr.practitionerId ?? input.practitionerId;
@@ -114,12 +100,12 @@ class MessagingService {
      lastMessageAt: new Date(),
     })
     .returning();
-   if (!row) return [null, toError("Failed to create conversation")];
+   if (!row) return [null, asError("Failed to create conversation")];
    return [row, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
  listMessages = async (
   threadId: string,
@@ -127,7 +113,7 @@ class MessagingService {
   _query: ThreadListQuery,
  ): Promise<Result<ListResult<MessageRow>>> => {
   try {
-   const [thread, terr] = await this.loadThread(threadId, user);
+   const [thread, terr] = await loadThread(threadId, user);
    if (terr || !thread) return [null, terr];
 
    const rows = await db
@@ -137,51 +123,35 @@ class MessagingService {
     .orderBy(asc(conversationMessages.createdAt));
    return [{ total: rows.length, items: rows }, null];
   } catch (e) {
-   return [null, toError(e)];
-  }
- };
-
- send = async (
-  threadId: string,
-  input: SendMessageInput,
-  user: PublicUser,
- ): Promise<Result<MessageRow>> => {
-  try {
-   const [thread, terr] = await this.loadThread(threadId, user);
-   if (terr || !thread) return [null, terr];
-
-   const row = await this.persistMessage(thread.id, user.id, input.body);
-   await this.notifyRecipients(thread, user);
-   return [row, null];
-  } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
  @Transactional()
- private async persistMessage(
+ async send(
   threadId: string,
-  senderId: string,
-  body: string,
- ): Promise<MessageRow> {
-  const [created] = await db
-   .insert(conversationMessages)
-   .values({ threadId, senderId, body })
-   .returning();
-  if (!created) throw toError("Failed to send message");
-  await db
-   .update(conversationThreads)
-   .set({ lastMessageAt: new Date() })
-   .where(eq(conversationThreads.id, threadId));
-  return created;
+  input: SendMessageInput,
+  user: PublicUser,
+ ): Promise<Result<MessageRow>> {
+  try {
+   const [thread, terr] = await loadThread(threadId, user);
+   if (terr || !thread) return [null, terr];
+
+   const row = await persistMessage(thread.id, user.id, input.body);
+   await notifyRecipients(thread, user);
+   return [row, null];
+  } catch (e) {
+   return [null, asError(e)];
+  }
  }
 
- markRead = async (
+ @Transactional()
+ async markRead(
   threadId: string,
   user: PublicUser,
- ): Promise<Result<{ success: true }>> => {
+ ): Promise<Result<{ success: true }>> {
   try {
-   const [thread, terr] = await this.loadThread(threadId, user);
+   const [thread, terr] = await loadThread(threadId, user);
    if (terr || !thread) return [null, terr];
    await db
     .insert(threadReads)
@@ -196,48 +166,9 @@ class MessagingService {
     });
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
-
- private loadThread = async (
-  threadId: string,
-  user: PublicUser,
- ): Promise<Result<ThreadRow>> => {
-  const [thread] = await db
-   .select()
-   .from(conversationThreads)
-   .where(eq(conversationThreads.id, threadId))
-   .limit(1);
-  if (!thread) return [null, APIError.notFound("Conversation not found")];
-  if (!canAccess(thread, user)) {
-   return [null, APIError.notFound("Conversation not found")];
-  }
-  return [thread, null];
- };
-
- private notifyRecipients = async (
-  thread: ThreadRow,
-  user: PublicUser,
- ): Promise<void> => {
-  const [patient, practitioner] = await Promise.all([
-   thread.patientId ? findUserByPatientId(thread.patientId) : null,
-   thread.practitionerId
-    ? findUserByPractitionerId(thread.practitionerId)
-    : null,
-  ]);
-  const recipients = unique([
-   thread.createdBy,
-   patient?.[0]?.id,
-   practitioner?.[0]?.id,
-  ]).filter((id) => id !== user.id);
-  await notifyMany(recipients, {
-   type: "message",
-   title: "New message",
-   body: thread.subject ?? "You have a new message",
-   data: { threadId: thread.id },
-  });
- };
+ }
 }
 
 export default new MessagingService();

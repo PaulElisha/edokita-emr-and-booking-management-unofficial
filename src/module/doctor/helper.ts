@@ -8,15 +8,15 @@ import {
  mapAppointment,
  type MappedPractitioner,
  type MappedQualification,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import {
  buildHumanName,
  buildTelecom,
  IDENTIFIER_SYSTEM,
-} from "@shared/utils/fhir.ts";
+} from "@shared/util/fhir.ts";
 import type { Result } from "@shared/types.ts";
 import type { FhirAppointment } from "@shared/types/fhir.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { findUserPractitionerId } from "@module/user/helper.ts";
 import { listOpenEMRUsers } from "@module/openemr/directory.ts";
 
@@ -144,6 +144,6 @@ export async function findConnectedPatientIds(
   ];
   return [ids, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }

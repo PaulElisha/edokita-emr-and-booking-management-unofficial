@@ -6,13 +6,13 @@ import {
  calcAge,
  mapPatient,
  type MappedPatient,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import {
  createdResourceId,
  type OpenEMRCreateResult,
  type QueryValue,
 } from "@e-dokita/openemr-client";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import { buildPatientResource } from "@module/patient/helper.ts";
 import {
  contactSchema,
@@ -22,7 +22,7 @@ import {
 } from "@shared/schemas/common.ts";
 import type { FhirPatient } from "@shared/types/fhir.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { z } from "zod";
 
 export const patientListQuerySchema = fhirListQuerySchema.extend({
@@ -66,7 +66,7 @@ class PatientService {
 
    return [{ total: bundle.total ?? items.length, items }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -78,7 +78,7 @@ class PatientService {
    const patient = await client.fhir.read<FhirPatient>("Patient", id);
    return [mapPatient(patient), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -100,7 +100,7 @@ class PatientService {
    const patient = await client.fhir.read<FhirPatient>("Patient", id);
    return [mapPatient(patient), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -117,7 +117,7 @@ class PatientService {
    );
    return [mapPatient(updated), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 

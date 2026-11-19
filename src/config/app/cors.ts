@@ -1,3 +1,4 @@
+/** @format */
 import Env from "@/env.ts";
 import cors from "cors";
 

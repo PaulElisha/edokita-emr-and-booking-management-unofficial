@@ -1,6 +1,7 @@
-import { authenticate, withOpenEMR } from "@middleware/auth.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate, withOpenEMR } from "@middleware/authenticate.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import LabController from "@module/lab/lab.controller.ts";
 import {
  labOrderBodySchema,
@@ -25,35 +26,36 @@ class LabRouter {
 
   this.router.get(
    "/orders",
-   requireRole("admin", "doctor", "lab", "patient"),
+   roleGuard("admin", "doctor", "lab", "patient"),
    validate(labOrderListQuerySchema, "query"),
    LabController.listOrders,
   );
   this.router.post(
    "/orders",
-   requireRole("admin", "doctor"),
+   roleGuard("admin", "doctor"),
    validate(labOrderBodySchema),
    LabController.createOrder,
   );
   this.router.get(
    "/results",
-   requireRole("admin", "doctor", "lab", "patient"),
+   roleGuard("admin", "doctor", "lab", "patient"),
    validate(labResultListQuerySchema, "query"),
    LabController.listResults,
   );
   this.router.get(
    "/results/:resultId",
-   requireRole("admin", "doctor", "lab", "patient"),
+   roleGuard("admin", "doctor", "lab", "patient"),
    validate(labResultParamSchema, "params"),
    LabController.getResult,
   );
   this.router.post(
    "/results",
-   requireRole("admin", "lab"),
+   roleGuard("admin", "lab"),
    validate(labResultBodySchema),
    LabController.createResult,
   );
  }
 }
 
-export default new LabRouter().router;
+const labRouter = new LabRouter().router;
+export default labRouter;

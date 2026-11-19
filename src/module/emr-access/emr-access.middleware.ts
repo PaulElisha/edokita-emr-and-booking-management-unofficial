@@ -1,7 +1,7 @@
 /** @format */
 
-import APIError from "@error/APIError.ts";
-import { hasEmrAccess } from "@module/emr-access/emr-access.service.ts";
+import * as APIError from "@error/APIError.ts";
+import EmrAccessService from "@module/emr-access/emr-access.service.ts";
 import type { NextFunction, Request, Response } from "express";
 
 export const requireEmrAccess = async (
@@ -27,7 +27,7 @@ export const requireEmrAccess = async (
   }
 
   if (req.user.role === "doctor") {
-   const [allowed, err] = await hasEmrAccess(req.user.userId, patientId);
+   const [allowed, err] = await EmrAccessService.hasAccess(req.user.userId, patientId);
    if (err) return next(err);
    if (!allowed) {
     return next(

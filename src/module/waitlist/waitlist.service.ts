@@ -1,11 +1,13 @@
+/** @format */
 import { z } from "zod";
+import { Transactional } from "@db/transaction.ts";
 import { db } from "@db/db.ts";
 import { appointmentWaitlist } from "@db/schema/appointment.ts";
 import type { PublicUser } from "@module/user/helper.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import { countParam } from "@shared/schemas/common.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { and, desc, eq } from "drizzle-orm";
 
 
@@ -59,14 +61,15 @@ class WaitlistService {
 
    return [{ total: rows.length, items: rows }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
- create = async (
+ @Transactional()
+ async create(
   input: CreateWaitlistInput,
   user: PublicUser,
- ): Promise<Result<WaitlistEntry>> => {
+ ): Promise<Result<WaitlistEntry>> {
   try {
    const patientId = (user.openemr.patientId ?? input.patientId)!;
 
@@ -79,17 +82,18 @@ class WaitlistService {
      reason: input.reason,
     })
     .returning();
-   if (!row) return [null, toError("Failed to create waitlist entry")];
+   if (!row) return [null, asError("Failed to create waitlist entry")];
    return [row, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- remove = async (
+ @Transactional()
+ async remove(
   id: string,
   user: PublicUser,
- ): Promise<Result<{ success: true }>> => {
+ ): Promise<Result<{ success: true }>> {
   try {
    const [row] = await db
     .select()
@@ -105,9 +109,9 @@ class WaitlistService {
    await db.delete(appointmentWaitlist).where(eq(appointmentWaitlist.id, id));
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 }
 
 export default new WaitlistService();

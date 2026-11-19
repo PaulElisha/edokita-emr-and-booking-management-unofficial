@@ -2,7 +2,7 @@
 
 import { OpenEMR } from "@/env.ts";
 import { createOpenEMRClient } from "@module/openemr/client-factory.ts";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import AppError from "@error/app-error.ts";
 import { verifyJwt } from "@auth/jwt.ts";
 import { runWithOpenEMR } from "@openemr/context.ts";

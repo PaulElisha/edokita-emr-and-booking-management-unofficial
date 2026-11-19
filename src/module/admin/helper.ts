@@ -3,7 +3,7 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 
 export async function countResources(
  resourceType: string,
@@ -17,6 +17,6 @@ export async function countResources(
   });
   return [bundle.total ?? 0, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }

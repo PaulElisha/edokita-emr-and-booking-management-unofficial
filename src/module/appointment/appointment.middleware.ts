@@ -1,8 +1,9 @@
-import APIError from "@error/APIError.ts";
+/** @format */
+import * as APIError from "@error/APIError.ts";
 import type { NextFunction, Request, Response } from "express";
 import { AppointmentBase } from "@module/appointment/appointment.base.ts";
 import { idParamSchema } from "@shared/schemas/params.ts";
-import type { MappedAppointment } from "@shared/utils/fhir-mapper.ts";
+import type { MappedAppointment } from "@shared/util/fhir-mapper.ts";
 import type {
  AppointmentStatus,
  UpdateAppointmentInput,

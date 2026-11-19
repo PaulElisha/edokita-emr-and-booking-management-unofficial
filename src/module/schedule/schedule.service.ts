@@ -5,9 +5,13 @@ import { db } from "@db/db.ts";
 import { Transactional } from "@db/transaction.ts";
 import { providerSchedules } from "@db/schema/appointment.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
+import asError from "@shared/error/as-error.ts";
 import { eq } from "drizzle-orm";
-import { toEntry, type ScheduleEntry } from "@module/schedule/helper.ts";
+import {
+ replaceSchedule,
+ toEntry,
+ type ScheduleEntry,
+} from "@module/schedule/helper.ts";
 
 const timeSchema = z
  .string()
@@ -44,40 +48,20 @@ class ScheduleService {
     .where(eq(providerSchedules.practitionerId, practitionerId));
    return [rows.map(toEntry), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
+ @Transactional()
  async updateSchedule(
   practitionerId: string,
   input: UpdateScheduleInput,
  ): Promise<Result<ScheduleEntry[]>> {
   try {
-   await this.replaceSchedule(practitionerId, input);
+   await replaceSchedule(practitionerId, input);
    return this.list(practitionerId);
   } catch (e) {
-   return [null, toError(e)];
-  }
- }
-
- @Transactional()
- private async replaceSchedule(
-  practitionerId: string,
-  input: UpdateScheduleInput,
- ): Promise<void> {
-  await db
-   .delete(providerSchedules)
-   .where(eq(providerSchedules.practitionerId, practitionerId));
-  if (input.entries.length > 0) {
-   await db.insert(providerSchedules).values(
-    input.entries.map((e) => ({
-     practitionerId,
-     weekday: e.weekday,
-     startTime: e.startTime,
-     endTime: e.endTime,
-     slotMinutes: e.slotMinutes ?? 30,
-    })),
-   );
+   return [null, asError(e)];
   }
  }
 }

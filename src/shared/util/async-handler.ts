@@ -8,7 +8,7 @@ type AsyncController<R extends Request = Request> = (
  next: NextFunction,
 ) => Promise<void>;
 
-const AsyncHandler =
+const asyncHandler =
  <R extends Request<any, any, any, any>>(
   controller: AsyncController<R>,
  ): RequestHandler =>
@@ -16,4 +16,4 @@ const AsyncHandler =
   Promise.resolve(controller(req as R, res, next)).catch(next);
  };
 
-export default AsyncHandler;
+export default asyncHandler;

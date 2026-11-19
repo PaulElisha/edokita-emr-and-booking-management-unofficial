@@ -27,9 +27,7 @@
       "@db/*": [
         "./src/config/db/*"
       ],
-      "@swagger/*": [
-        "./src/config/swagger/*"
-      ],
+
       "@error/*": [
         "./src/shared/error/*"
       ],

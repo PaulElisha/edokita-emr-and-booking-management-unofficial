@@ -1,4 +1,5 @@
-import AsyncHandler from "@middleware/async-handler.ts";
+/** @format */
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Response } from "express";
@@ -8,7 +9,7 @@ import PatientService, {
 } from "@module/patient/patient.service.ts";
 
 class PatientController {
- index = AsyncHandler(
+ index = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, PatientListQuery>,
    res: Response,
@@ -19,13 +20,13 @@ class PatientController {
   },
  );
 
- show = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ show = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await PatientService.get( req.params.id);
   if (err) throw err;
   res.json({ success: true, data });
  });
 
- create = AsyncHandler(
+ create = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreatePatientInput>,
    res: Response,
@@ -36,7 +37,7 @@ class PatientController {
   },
  );
 
- update = AsyncHandler(
+ update = asyncHandler(
   async (
    req: OpenEMRRequest<IdParam, unknown, CreatePatientInput>,
    res: Response,

@@ -6,8 +6,8 @@ import PatientService from "@module/patient/patient.service.ts";
 import type { OpenEMRProvision } from "@module/user/helper.ts";
 import { createOpenEMRClient } from "@module/openemr/client-factory.ts";
 import { runWithOpenEMR } from "@openemr/context.ts";
-import APIError from "@shared/error/APIError.ts";
-import { toError } from "@shared/error/error.ts";
+import * as APIError from "@shared/error/APIError.ts";
+import asError from "@shared/error/as-error.ts";
 import type { Result } from "@shared/types.ts";
 
 export interface OpenEMRProvisionResult {
@@ -19,30 +19,32 @@ interface ProvisionStaffResponse {
  uuid?: string;
 }
 
-export const provisionOpenEMRUser = async (
- input: RegisterInput,
-): Promise<Result<OpenEMRProvisionResult>> => {
- try {
-  const site = input.clinicId || OpenEMR.defaultSite;
+class OpenEMRProvisionService {
+ async provisionUser(
+  input: RegisterInput,
+ ): Promise<Result<OpenEMRProvisionResult>> {
+  try {
+   const site = input.clinicId || OpenEMR.defaultSite;
 
-  if (input.role === "doctor" || input.role === "lab") {
-   const uuid = await provisionStaff(input, site, input.role);
-   return [{ link: { practitionerId: uuid } }, null];
+   if (input.role === "doctor" || input.role === "lab") {
+    const uuid = await provisionStaff(input, site, input.role);
+    return [{ link: { practitionerId: uuid } }, null];
+   }
+
+   if (input.role === "patient") {
+    return await provisionPatient(input, site);
+   }
+
+   if (input.role === "admin") {
+    return [{ link: await provisionAdministrator(input, site) }, null];
+   }
+
+   return [{ link: {} }, null];
+  } catch (e) {
+   return [null, asError(e, "provisionOpenEMRUser")];
   }
-
-  if (input.role === "patient") {
-   return await provisionPatient(input, site);
-  }
-
-  if (input.role === "admin") {
-   return [{ link: await provisionAdministrator(input, site) }, null];
-  }
-
-  return [{ link: {} }, null];
- } catch (e) {
-  return [null, toError(e, "provisionOpenEMRUser")];
  }
-};
+}
 
 async function provisionStaff(
  input: RegisterInput,
@@ -109,3 +111,5 @@ async function provisionAdministrator(
   return {};
  }
 }
+
+export default new OpenEMRProvisionService();

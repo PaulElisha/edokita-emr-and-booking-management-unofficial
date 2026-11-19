@@ -1,7 +1,7 @@
 /** @format */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import APIError from "@error/APIError.ts";
+import * as APIError from "@error/APIError.ts";
 import type { OpenEMRClient } from "@e-dokita/openemr-client";
 
 export interface OpenEMRRequestContext {

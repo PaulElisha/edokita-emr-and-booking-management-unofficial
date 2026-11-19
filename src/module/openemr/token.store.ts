@@ -3,8 +3,8 @@
 import { db } from "@db/db.ts";
 import { openemrTokens } from "@db/schema/openemr.ts";
 import type { DbClient } from "@db/transaction.ts";
-import APIError from "@shared/error/APIError.ts";
-import { toError } from "@shared/error/error.ts";
+import * as APIError from "@shared/error/APIError.ts";
+import asError from "@shared/error/as-error.ts";
 import type { Result } from "@shared/types.ts";
 import { eq } from "drizzle-orm";
 
@@ -30,7 +30,7 @@ export async function findTokens(
    .limit(1);
   return [row ?? null, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -69,7 +69,7 @@ export async function saveTokens(
    .onConflictDoUpdate({ target: openemrTokens.userId, set: values });
   return [undefined, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }
 
@@ -81,6 +81,6 @@ export async function clearAccessToken(
   await client.delete(openemrTokens).where(eq(openemrTokens.userId, userId));
   return [undefined, null];
  } catch (e) {
-  return [null, toError(e)];
+  return [null, asError(e)];
  }
 }

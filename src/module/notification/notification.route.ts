@@ -1,5 +1,6 @@
-import { authenticate } from "@middleware/auth.ts";
-import validate from "@middleware/validation.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
+import { validate } from "@middleware/validate.ts";
 import NotificationController from "@module/notification/notification.controller.ts";
 import { notificationQuerySchema } from "@module/notification/notification.service.ts";
 import { idParamSchema } from "@shared/schemas/params.ts";
@@ -31,4 +32,5 @@ class NotificationRouter {
  }
 }
 
-export default new NotificationRouter().router;
+const notificationRouter = new NotificationRouter().router;
+export default notificationRouter;

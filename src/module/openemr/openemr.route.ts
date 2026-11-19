@@ -1,5 +1,6 @@
-import validate from "@middleware/validation.ts";
-import { authenticate, withOpenEMR } from "@middleware/auth.ts";
+/** @format */
+import { validate } from "@middleware/validate.ts";
+import { authenticate, withOpenEMR } from "@middleware/authenticate.ts";
 import OpenEMRController from "@module/openemr/openemr.controller.ts";
 import { authUserSchema } from "@module/user/helper.ts";
 import { Router } from "express";
@@ -18,4 +19,5 @@ class OpenEMRRouter {
  }
 }
 
-export default new OpenEMRRouter().router;
+const openemrRouter = new OpenEMRRouter().router;
+export default openemrRouter;

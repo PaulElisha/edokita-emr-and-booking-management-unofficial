@@ -1,738 +1,961 @@
-# OpenEMR Integration Guide (E‑Dokita EMR Backend)
+# OpenEMR Integration Guide
 
-A from‑scratch, first‑principles guide to how this backend talks to OpenEMR: registering accounts,
-app authentication, per‑user role authentication, the service account, and how to drive OpenEMR
-both from its dashboard and programmatically.
+This is the canonical OpenEMR integration guide for this repository. It replaces the
+older guide that described an Authorization Code + PKCE browser redirect. The current
+implementation is a **server-to-server OIDC broker**:
 
-If you know nothing about OpenEMR, read §1–§3 first. Everything else is reference.
+- the browser only talks to this API;
+- this API talks to OpenEMR;
+- there is **no redirect to OpenEMR** and no OpenEMR login page in the app flow;
+- OpenEMR trusts signed assertions from this backend, not end-user OpenEMR passwords.
 
-> Conventions in this repo: Express 5 + Drizzle (Postgres) + Zod + `jose`. Every fallible
-> helper/service returns a `Result<T> = [T | null, Error | null]` tuple; callers destructure it.
-> Input is validated with Zod at the route layer via `validate(schema, source)`.
+If you are looking for the older `authorize` / `callback` flow, it no longer exists in
+the current code. The only OpenEMR routes in this API are:
 
----
-
-## 1. What OpenEMR is, and how it's wired here
-
-OpenEMR is a full‑featured, open‑source **electronic medical records** (EMR) application. It is a
-PHP app with its own MySQL/MariaDB database, its own user accounts (separate from ours), its own
-web UI/dashboard, and two HTTP APIs we consume:
-
-- **Standard REST API** — OpenEMR‑shaped JSON (e.g. `{ data: [...] }` envelopes, `pc_*` field names
-  for calendar/encounter tables). Base: `/apis/default`.
-- **FHIR R4 API** — standards‑based healthcare resources (`Patient`, `Practitioner`,
-  `Observation`, `Encounters`, …). Base: `/apis/default/fhir`.
-
-Both APIs are protected by **OAuth2**. There is no "just call it with a password" path — you need a
-bearer token. This repo supports two ways to get one (§6 and §7).
-
-### Local topology (docker-compose.yml)
-
-| Service | Image | Host port | Purpose |
-|---|---|---|---|
-| `postgres` | `postgres:16` | `5432` | **Our** app database (`edokita`) — app users, tokens, auth states |
-| `mysql` | `mariadb:10.11` | (internal) | **OpenEMR's** database (`openemr`) |
-| `openemr` | `openemr/openemr:latest` | `8400` → 80, `8401` → 443 | The OpenEMR app + APIs |
-
-- OpenEMR version in use: **8.4.1**.
-- Container name: `e-dokitaemrsystem-openemr-1`.
-- OpenEMR UI/API root: `http://localhost:8400`.
-- Everything downstream is derived from `OPENEMR_URL` in `env.ts` (single source of truth):
-  - token: `$OPENEMR_URL/oauth2/default/token`
-  - authorize: `$OPENEMR_URL/oauth2/default/authorize`
-  - standard API: `$OPENEMR_URL/apis/default`
-  - FHIR: `$OPENEMR_URL/apis/default/fhir`
-
-### Two identity systems — the core mental model
-
-There are **two** sets of accounts and you must keep them straight:
-
-1. **Our app identity** — `app_users` in Postgres. This is what a person logs into our API with
-   (email + password → our own RS256 JWT). Roles: `patient | doctor | admin`.
-2. **OpenEMR identity** — `users`/`patient_data` in OpenEMR's DB, managed by OpenEMR. Ours is linked
-   to theirs (see §4).
-
-When a user registers with us, we create an OpenEMR **Patient** or **Practitioner** record and store
-its id on our user row. When that user then wants OpenEMR data in their own context, they connect
-their account over OAuth (§6), and OpenEMR issues tokens scoped to *them*. For background/system
-work we use a shared **service account** (§7).
+- `POST /api/openemr/refresh`
+- `GET /api/openemr/ping`
 
 ---
 
-## 2. Running OpenEMR locally
+## 1. Architecture at a glance
+
+```text
++-----------+        app JWT         +----------------------+
+| Browser / | ---------------------> |  e-dokita API        |
+| App       | <--------------------- |  (this repository)   |
++-----------+   { success, data }    +----------+-----------+
+                                                |
+                        1. service token        |        2. user assertion
+                        (client_credentials)    |        (signed JWT)
+                                                v
+                                     +----------------------+
+                                     | OpenEMR OAuth2       |
+                                     | token endpoint       |
+                                     +----------------------+
+                                                |
+                                     +----------------------+
+                                     | OpenEMR REST / FHIR  |
+                                     +----------+-----------+
+                                                ^
+                                                |
+                                     +----------------------+
+                                     | oe-module-oidc-      |
+                                     | broker (custom PHP)  |
+                                     +----------------------+
+                                                |
+                                     fetches app JWKS from
+                                     $EDOKITA_JWKS_URL
+```
+
+There are two trust relationships:
+
+1. **Backend identity to OpenEMR**
+   The API mints an OpenEMR service token using `client_credentials` and an RFC 7523
+   `private_key_jwt` client assertion. OpenEMR verifies the assertion with the OAuth
+   client's `jwks` or `jwks_uri`.
+
+2. **End-user identity to OpenEMR**
+   The API signs a short-lived RS256 assertion containing the app user id, email,
+   role, and site. The custom OpenEMR module verifies it against the app's public
+   JWKS (`$EDOKITA_JWKS_URL`, default
+   `http://host.docker.internal:8000/.well-known/jwks.json`) and mints an OpenEMR
+   access token bound to the matching OpenEMR user UUID.
+
+The term "federated OIDC" is useful conceptually, but this is specifically a
+**JWT assertion exchange through a custom broker**, not a full OIDC Authorization Code
+flow. If a future integration needs browser-based OpenEMR login, implement a separate
+Authorization Code + PKCE flow rather than mixing it into this broker path.
+
+### What the backend does and does not do
+
+| Concern | Current implementation |
+| --- | --- |
+| Browser redirect to OpenEMR | No |
+| OpenEMR password for staff | Not stored; staff password is unusable |
+| Staff identity in OpenEMR | Provisioned local OpenEMR user, then exchanged token |
+| Patient identity in OpenEMR | Provisioned FHIR patient; clinical calls use the service account |
+| OpenEMR service token | `client_credentials` + `private_key_jwt`; legacy password grant fallback |
+| User OpenEMR token | Minted by the broker and stored in Postgres |
+| Refresh token to OpenEMR | Not requested; tokens are re-exchanged on expiry |
+| OpenEMR token revocation on logout | Not called; short-lived token expires naturally |
+| Audit attribution for staff | OpenEMR token is bound to the staff user UUID |
+| Audit attribution for patients | Service account; app enforces patient ownership |
+
+---
+
+## 2. From-scratch setup
+
+### 2.1 Prerequisites
+
+- OpenEMR running with a reachable Standard API and FHIR API.
+- The custom module in this repository:
+  `openemr/interface/modules/custom_modules/oe-module-oidc-broker/`
+- An OpenEMR OAuth client for this backend.
+- An RSA keypair for this backend:
+  - `APP_JWT_PRIVATE_KEY` / `APP_JWT_PUBLIC_KEY`, or
+  - `private-key.pem` / `public-key.pem` in the process working directory.
+- Postgres for this API.
+- Network access from OpenEMR to the API JWKS endpoint.
+- Network access from this API to OpenEMR's OAuth token and API endpoints.
+
+### 2.2 Keypair and JWKS
+
+The same keypair is used for the app session JWT and for the two integration assertions:
+
+| Assertion | Algorithm | Header `kid` | Audience | Purpose |
+| --- | --- | --- | --- | --- |
+| App session JWT | RS256 | `edokita-api-key-1` | `e-dokita-api` | Authenticates app users to this API |
+| Broker user assertion | RS256 | `edokita-api-key-1` | `openemr-oidc-broker` | Trades an app user for an OpenEMR token |
+| OpenEMR client assertion | RS384 | `edokita-api-key-1` | OpenEMR token URL | `private_key_jwt` client authentication |
+
+OpenEMR's backend-services validator requires **RS384** for the client assertion. The
+broker user assertion is **RS256** because the custom module parses the JWKS with
+`RS256`. Do not use one algorithm for both.
+
+The API exposes the public key at:
+
+```text
+GET /.well-known/jwks.json
+```
+
+Implementation: `src/config/auth/jwt.ts:getPublicJwks`, mounted in `app.ts`.
+
+### 2.3 Register the OpenEMR OAuth client
+
+Register a confidential client through OpenEMR's registration endpoint, then make
+sure it has:
+
+- `is_enabled = 1`
+- `is_confidential = 1`
+- `grant_types` containing `client_credentials` (and `password` only if you use the
+  legacy service-account fallback)
+- a `jwks` value or `jwks_uri` pointing at this API's `/.well-known/jwks.json`
+- the scopes required by this app
+
+`docker/openemr-init.sh` automates these steps. It:
+
+1. enables the custom broker module;
+2. enables the OAuth client and adds `client_credentials`;
+3. registers either an inline JWKS (local Docker) or `$EDOKITA_JWKS_URL`;
+4. attaches the required system, user, and custom scopes.
+
+Run it with:
 
 ```bash
-docker compose up -d           # postgres + mysql + openemr
-docker ps                      # wait until openemr is Up
-open http://localhost:8400     # OpenEMR login page
+npm run openemr:scopes
+# or
+npm run provision
 ```
 
-- Default admin login for the dev stack: user `admin`, password = `OE_PASS` /
-  `OPENEMR_PASSWORD` (see `.env`). At the login screen choose
-  **`user_role = api`** when driving the API.
-- First load may be slow (OpenEMR runs its setup). If the app sits in a "wait loop", give it a few
-  minutes.
+The init script is intentionally idempotent. It uses the OpenEMR database directly,
+so run it only against a database you control.
 
-### One‑time OpenEMR configuration (globals)
+### 2.4 Install/enable the custom module
 
-These settings were applied in the OpenEMR DB (`openemr` database, `globals` table) and are required
-for the APIs to work:
+The module lives at:
 
-| Global | Value | Why |
-|---|---|---|
-| `rest_api` | `1` | Enable the Standard REST API |
-| `rest_fhir_api` | `1` | Enable the FHIR API |
-| `oauth_password_grant` | `3` | Allow the password grant (used by the service account) |
-| `site_addr_oath` | `http://localhost:8400` | OAuth issuer/site address |
-
-Example (against the `openemr` DB inside the MySQL container):
-
-```sql
-UPDATE globals SET gl_value = 1 WHERE gl_name = 'rest_api';
-UPDATE globals SET gl_value = 1 WHERE gl_name = 'rest_fhir_api';
-UPDATE globals SET gl_value = 3 WHERE gl_name = 'oauth_password_grant';
-UPDATE globals SET gl_value = 'http://localhost:8400' WHERE gl_name = 'site_addr_oath';
+```text
+openemr/interface/modules/custom_modules/oe-module-oidc-broker/
 ```
 
-### Registering the OAuth client (the app integration credentials)
+Important files:
 
-OpenEMR needs a registered OAuth client so our backend can request tokens. In the OpenEMR UI:
+| File | Purpose |
+| --- | --- |
+| `openemr.bootstrap.php` | Registers custom scopes and REST routes |
+| `src/OidcBrokerController.php` | Staff provisioning and token exchange |
+| `moduleConfig.php` | Module configuration |
+| `info.txt` | Module metadata |
 
-**Administration → System → API Clients → Register New App**, then:
+The bootstrap registers:
 
-- **Redirect URI**: `http://localhost:8000/api/openemr/callback` (must exactly match
-  `OPENEMR_REDIRECT_URI`).
-- **Grant types**: enable `authorization_code`, `refresh_token`, `password` (and, if you want the
-  SMART Bulk path, `client_credentials` — see §7.3).
-- **Scope**: at minimum `openid`, `offline_access`, `api:fhir`, `api:oemr`. **This list is the
-  ceiling** — every specific scope requested per flow (§8) must also appear here, or OpenEMR silently
-  drops it. In particular, the standard‑API v2 scopes `user/list.r user/appointment.cruds
-  user/encounter.crus user/vital.crus user/user.rs user/facility.crus` must be registered, **along with
-  the clinical‑write scopes** `user/medical_problem.cruds user/allergy.cruds user/medication.cruds
-  user/prescription.crds user/soap_note.crus` (used by the EMR write + e‑prescription endpoints),
-  **and the lab scopes** `user/lab_order.crus user/lab_result.crus` (see §8 and §"Reconciling the
-  client scopes automatically" below).
-- **Deployed version is OpenEMR 8.4.1.** If you add a new scope to `OPENEMR_SCOPE`/`ROLE_SCOPES` you
-  must also add it here (and re‑mint per‑user tokens): the OAuth client only re‑mints on a `401`, but a
-  missing scope ceiling surfaces as a `403`, so existing sessions keep failing until the user
-  re‑authorizes (or the API is restarted for the service account).
-- Copy the generated **Client ID** and **Client Secret** into `.env`
-  (`OPENEMR_CLIENT_ID`, `OPENEMR_CLIENT_SECRET`).
-
-> In the current dev setup the client is already registered:
-> `OPENEMR_CLIENT_ID=NnvxL8Buakb3PUyWSOskcSrZYABp47m-Mgq6QHG7FUI`
-> (secret lives only in `.env` — never commit it).
-
-### Reconciling the client scopes automatically
-
-Registering the client is manual (above), but the scope ceiling can drift as we add features.
-`docker/openemr-init.sh` idempotently appends the lab scopes to `oauth_clients.scope` for the client
-in `OPENEMR_CLIENT_ID`; it waits (bounded) for the client row to exist and is safe to re-run.
-
-```bash
-npm run openemr:scopes     # docker compose run --rm openemr-init
-npm run provision          # db:migrate (app roles incl. "lab") + openemr:scopes
+```text
+POST /api/oidc-broker/provision-staff
+POST /api/oidc-broker/token-exchange
 ```
 
-The service is opt-in (`profiles: [init]`) so a plain `docker compose up` is unaffected. Because the
-client is created by hand, run `provision` **after** registering the client in the admin UI.
+and the scopes:
 
-### The OpenEMR overlay (how our code is layered)
-
-`Dockerfile` builds `e-dokita/openemr:8.4.1-lab` from a **digest‑pinned** stock image. The extension
-is layered in two ways so an OpenEMR upgrade is a re‑apply, not a hand merge:
-
-- **New files** (no upstream counterpart) are copied in from `openemr/`:
-  `src/Services/LabService.php`, `src/RestControllers/LabRestController.php`.
-- **Patches** against upstream **core** files are applied at build time from `openemr/patches/`:
-  - `0001-add-lab-standard-routes.patch` → `apis/routes/_rest_routes_standard.inc.php` (lab routes).
-  - `0002-register-lab-scopes.patch` → `src/Common/Auth/OpenIDConnect/Entities/ServerScopeListEntity.php`
-    (registers `lab_order` / `lab_result` scopes).
-
-To bump OpenEMR: change the digest in `Dockerfile`, then
-
-```bash
-openemr/regenerate-patches.sh        # extract pristine core files + re-apply + rewrite patches
-# if a hunk fails: fix files under openemr/.work/patched/ then
-openemr/regenerate-patches.sh --regen-only
-docker compose build openemr
+```text
+user/provision-staff.c
+user/token-exchange.c
 ```
 
-`openemr/.work/` is scratch space (git‑ignored); `openemr/patches/` is the tracked source of truth.
+The module must be enabled in OpenEMR's module list, and the OAuth client must be
+allowed to request those scopes. The init script handles both.
 
----
+### 2.5 Required environment
 
-## 3. The three OpenEMR auth methods (and which we use)
+Minimum OpenEMR-related values:
 
-| Method | Who it authenticates | Used here for |
-|---|---|---|
-| **Authorization Code + PKCE + OIDC** | A specific OpenEMR user (the person) | Per‑user access — "connect your OpenEMR account" (§6) |
-| **Password grant** | A configured OpenEMR username/password | Service account for provisioning + system/admin background work (§7) |
-| **Client credentials + `private_key_jwt`** | OpenEMR "system user" | Not enabled; only viable via JWT assertion (§7.3) |
-
-Our repository runs a **hybrid**: **staff** (doctor/admin) use per‑user OAuth tokens for their
-resource routes, while the password‑grant **service account** handles provisioning, system/admin
-endpoints, and **all patient‑facing routes** (patients cannot obtain a patient‑context token through
-the provider login, and OpenEMR forbids patient‑context writes — see §8).
-
----
-
-## 4. Registering an account
-
-Endpoint: `POST /api/auth/register` (public). Validated by `registerSchema`
-(`src/module/auth/auth.service.ts:45`).
-
-### Request body
-
-```jsonc
-{
-  "email": "jane@example.com",
-  "password": "at-least-8-chars",
-  "role": "patient",            // "patient" | "doctor" | "admin"
-  "firstName": "Jane",
-  "lastName": "Doe",
-  "phone": "+15551234567",
-  "birthDate": "1990-05-01",
-  "gender": "female",           // male | female | other | unknown
-  "clinicId": "optional-tag",   // free-form, no FK; not used for authz
-  "npi": "1234567890"           // REQUIRED when role === "doctor"
-}
+```dotenv
+OPENEMR_URL=http://localhost:8400
+OPENEMR_CLIENT_ID=<oauth client id>
+OPENEMR_CLIENT_SECRET=<client secret, only for password-grant fallback>
+OPENEMR_DEFAULT_SITE=default
+OPENEMR_USERNAME=
+OPENEMR_PASSWORD=
+OPENEMR_ACCESS_TOKEN=
+APP_JWT_PRIVATE_KEY=
+APP_JWT_PUBLIC_KEY=
+EDOKITA_JWKS_URL=http://host.docker.internal:8000/.well-known/jwks.json
 ```
 
 Notes:
-- `role` is validated by `roleSchema` (`patient|doctor|admin`).
-- `npi` is optional in general but enforced for doctors by a Zod `.superRefine()` — registering a
-  doctor without it fails with **422** `npi is required for doctors`.
-- `clinicId` is stored on `app_users.clinic_id` (nullable) as a free‑form tenant tag. It is **not**
-  read for authorization and has no FK/table.
 
-### What happens (order of operations)
+- `OPENEMR_URL` is the site root, without `/apis` or `/oauth2`.
+- Per-site URLs are derived in `env.ts`:
+  - token: `$OPENEMR_URL/oauth2/{site}/token`
+  - Standard API: `$OPENEMR_URL/apis/{site}`
+  - FHIR: `$OPENEMR_URL/apis/{site}/fhir`
+- Leave `OPENEMR_USERNAME` and `OPENEMR_PASSWORD` blank to use
+  `private_key_jwt`. Set them only when you need the legacy password grant.
+- `OPENEMR_REDIRECT_URI` and `OPENEMR_ACCESS_TOKEN` are retained in config for
+  compatibility but are not used by the broker flow.
+- In Docker, OpenEMR must be able to resolve the JWKS URL. On macOS/Windows,
+  `host.docker.internal` reaches the host API. In production use a stable HTTPS URL
+  reachable from the OpenEMR container.
 
-`AuthService.register` (`auth.service.ts:103`):
+### 2.6 Database objects
 
-1. Reject if a user with that email already exists → `409`.
-2. **Provision in OpenEMR** via `provisionOpenEMR(input)` (`src/module/openemr/helpers.ts:10`):
-   - role `doctor` → `DoctorService.create({ fname, lname, email, phone, npi })` → a FHIR
-     **Practitioner**; we keep its `practitionerId`.
-   - role `patient` → `PatientService.create({ fname, lname, birthDate, gender, email, phone })` →
-     a FHIR **Patient**; we keep its `patientId`.
-   - role `admin` → no OpenEMR record (`{}`).
-3. Hash the password (`hashPassword`) and `createUser(...)` in Postgres, storing the OpenEMR ids
-   (`app_users.openemr_patient_id` / `openemr_practitioner_id`).
-4. Sign our app JWT and return it.
+The API uses Postgres for its own data. The relevant tables are:
 
-### Response
+| Table | Purpose |
+| --- | --- |
+| `app_users` | App identity and OpenEMR mapping columns |
+| `openemr_tokens` | Cached per-user OpenEMR access token |
+| app session/refresh tables | App login sessions |
 
-```jsonc
+Relevant `app_users` columns:
+
+- `openemr_subject`
+- `openemr_fhir_user`
+- `openemr_patient_id`
+- `openemr_patient_pid`
+- `openemr_practitioner_id`
+- `clinic_id`
+
+Relevant `openemr_tokens` columns:
+
+- `user_id` (primary key, foreign key to `app_users`)
+- `access_token`
+- `expires_at`
+- `scope`
+- `site`
+- `updated_at`
+
+Schema files:
+
+- `src/config/db/schema/user.ts`
+- `src/config/db/schema/openemr.ts`
+
+---
+
+## 3. End-to-end flows
+
+### 3.1 Staff signup
+
+Entry point: `POST /api/auth/register` with role `doctor`, `lab`, or `admin`.
+
+1. `AuthService.register` checks for an existing app account.
+2. `OpenEMRProvisionService.provisionUser` selects the provisioning path.
+3. Staff path:
+   - `POST /api/oidc-broker/provision-staff` with the service client.
+   - Body: `email`, `firstName`, `lastName`, `npi`, `role`.
+   - The custom module creates an OpenEMR `users` row and `users_secure` row, creates
+     the UUID if needed, assigns an ACL group, and returns `openemr_user_uuid`.
+4. The app stores the returned UUID as `app_users.openemr_practitioner_id`.
+5. The app hashes the user's app password and creates the app account.
+6. `autoConnectOpenEMR` exchanges the new user for an OpenEMR token. A failure here
+   is logged, and login can still succeed; the next staff API call will force a new
+   exchange.
+
+Code:
+
+- `src/module/auth/auth.service.ts:register`
+- `src/module/openemr/provision.service.ts:provisionUser`
+- `src/module/openemr/provision.service.ts:provisionStaff`
+- `src/module/openemr/token.helper.ts:exchangeUserToken`
+- `openemr/.../OidcBrokerController.php:provisionStaff`
+
+Important: the staff OpenEMR password is not the app password and is not stored. The
+broker is the authentication bridge.
+
+### 3.2 Patient signup
+
+Entry point: `POST /api/auth/register` with role `patient`.
+
+1. `OpenEMRProvisionService.provisionPatient` calls `PatientService.create`, which
+   sends a FHIR `Patient` through the service client.
+2. The app stores the returned patient identifiers in `app_users`.
+3. Patients do **not** get a broker token. `resolveUserOAuthToken` rejects the
+   `patient` role.
+4. Patient clinical requests use the service account via
+   `createOpenEMRClient({ kind: "patient" })`.
+
+Code:
+
+- `src/module/openemr/provision.service.ts:provisionPatient`
+- `src/module/patient/patient.service.ts`
+- `src/module/openemr/client-factory.ts`
+- `src/module/openemr/token.helper.ts:resolveUserOAuthToken`
+
+This is a deliberate limitation: OpenEMR's supported patient context is narrower
+than the staff context. The app must enforce patient ownership before proxying data.
+See section 7 for the audit implications.
+
+### 3.3 Login and token exchange
+
+Entry point: `POST /api/auth/login`.
+
+1. The app verifies the app email/password.
+2. `autoConnectOpenEMR(user)` runs before the app session is issued.
+3. `OpenEMRTokenService.getUserOAuthToken(userId)` returns the cached token when it is valid for the user's site; otherwise it starts a new exchange.
+4. `resolveUserOAuthToken` loads the app user and rejects patients.
+5. `exchangeUserToken`:
+   - builds scopes from `ROLE_SCOPES[role]` or the doctor default;
+   - signs a 60-second assertion with:
+     - `iss = e-dokita`
+     - `aud = openemr-oidc-broker`
+     - `sub = app user id`
+     - `email`, `role`, `site`
+   - obtains a service token;
+   - `POST $OPENEMR_URL/apis/{site}/api/oidc-broker/token-exchange` with
+     `Authorization: Bearer <service token>`, `subject_token`, `client_id`, `role`,
+     `site`, and `scope`.
+6. The custom module:
+   - fetches the app JWKS;
+   - verifies the JWT signature, issuer, and audience;
+   - finds the OpenEMR user by email;
+   - resolves the OpenEMR user UUID;
+   - ensures an ACL group;
+   - mints a 1-hour native OpenEMR access token bound to that UUID;
+   - intersects requested scopes with the OAuth client's registered scopes;
+   - returns `{ access_token, expires_in, scope }`.
+7. The API stores the access token in `openemr_tokens`.
+8. The app issues its own session JWT and refresh token.
+
+Code:
+
+- `src/module/auth/helper.ts:autoConnectOpenEMR`
+- `src/module/auth/auth.service.ts:login`
+- `src/module/openemr/token.helper.ts:exchangeUserToken`
+- `src/config/auth/jwt.ts:signOpenEMRAssertion`
+- `openemr/.../OidcBrokerController.php:exchangeToken`
+- `openemr/.../OidcBrokerController.php:issueNativeEmrToken`
+
+The browser receives only the app session. It never receives an OpenEMR token.
+
+### 3.4 Ongoing delegated requests
+
+Protected clinical routes use `authenticate` and `withOpenEMR`.
+
+`withOpenEMR` selects the actor:
+
+| App user | OpenEMR actor | Token source |
+| --- | --- | --- |
+| `patient` | `patient` actor, but service account | Service token |
+| `admin` without `openemr_practitioner_id` | `service` | Service token |
+| `admin` with `openemr_practitioner_id` | `staff` | Cached user token |
+| `doctor` | `staff` | Cached user token |
+| `lab` | `staff` | Cached user token |
+
+`createOpenEMRClient` binds the matching token provider:
+
+- staff -> `OpenEMRTokenService.getUserOAuthToken(userId)`;
+- patient/service -> `OpenEMRTokenService.getServiceAccountToken(site)`.
+
+The request-scoped `openemr` facade resolves the client from AsyncLocalStorage:
+
+```ts
+const data = await openemr.fhir.get("/Patient/123");
+const version = await openemr.standard.get("/api/version");
+```
+
+Code:
+
+- `src/shared/middleware/authenticate.ts:withOpenEMR`
+- `src/module/openemr/client-factory.ts:createOpenEMRClient`
+- `src/config/openemr-client/context.ts`
+- `src/module/openemr/token.service.ts`
+
+Services should use `openemr` or an injected client. Do not fetch tokens inside
+services and do not create a new token provider per call.
+
+### 3.5 Token expiry and refresh
+
+User tokens:
+
+- Broker-minted access tokens live for 1 hour.
+- The app stores `expires_at` with a 60-second safety skew.
+- If the cached token is valid for the current `site`, it is reused.
+- If expired or `force = true`, the API re-exchanges the assertion.
+- `offline_access` is intentionally not requested, so there is no OpenEMR refresh
+  token to rotate.
+- Concurrent refreshes for one user are collapsed with `exchangesInFlight`.
+
+Service token:
+
+- cached in memory per site;
+- refreshed with the same client assertion flow;
+- process-local cache, so each API instance has its own.
+
+`POST /api/openemr/refresh` forces a user token refresh and returns token status.
+
+Code:
+
+- `src/module/openemr/token.helper.ts:resolveUserOAuthToken`
+- `src/module/openemr/token.helper.ts:resolveServiceAccountToken`
+- `src/module/openemr/token.service.ts:refreshUserOpenEMRToken`
+- `src/module/openemr/openemr.controller.ts:refresh`
+
+### 3.6 Logout
+
+Entry point: `POST /api/auth/logout`.
+
+`AuthService.logout` invalidates app sessions and clears the cached OpenEMR token.
+`invalidateAllSessions` bumps the session epoch and deletes the row from
+`openemr_tokens`.
+
+Current behavior:
+
+- app refresh tokens are revoked;
+- existing app access tokens fail because the session epoch changed;
+- the OpenEMR token row is deleted;
+- the OpenEMR token itself is **not** revoked through OpenEMR's revocation endpoint.
+
+The upstream token expires within an hour. If immediate upstream revocation is a
+requirement, add a revocation call in `invalidateAllSessions` and handle OpenEMR
+failure explicitly.
+
+Code:
+
+- `src/module/auth/helper.ts:invalidateAllSessions`
+- `src/module/auth/helper.ts:revokeSession`
+- `src/module/openemr/token.store.ts:clearAccessToken`
+
+---
+
+## 4. Mapping the reference implementation to this repository
+
+The attached reference describes a correct high-level broker pattern. The table below
+maps each reference step to the real implementation and notes where the reference is
+simplified or different.
+
+| Reference step/code | Actual implementation | Difference / note |
+| --- | --- | --- |
+| Custom OpenEMR module bootstrap | `openemr/.../oe-module-oidc-broker/openemr.bootstrap.php` | Real module registers routes and scopes through OpenEMR events |
+| `provisionStaff()` in PHP | `openemr/.../OidcBrokerController.php:provisionStaff` + `src/module/openemr/provision.service.ts:provisionStaff` | Actual module writes `users`/`users_secure` via OpenEMR services and assigns ACL groups |
+| `exchangeToken()` in PHP | `openemr/.../OidcBrokerController.php:exchangeToken` + `src/module/openemr/token.helper.ts:exchangeUserToken` | Same design; actual code verifies issuer/audience and intersects scopes |
+| `issueNativeEmrToken()` in PHP | `openemr/.../OidcBrokerController.php:issueNativeEmrToken` | Actual code uses OpenEMR's access-token repository and bearer response, not raw SQL |
+| `getSystemAdminToken()` in Node | `src/module/openemr/token.helper.ts:resolveServiceAccountToken` | Actual preferred grant is `private_key_jwt`; password grant is a fallback |
+| `POST /auth/register` | `src/module/auth/auth.route.ts` + `src/module/auth/auth.service.ts:register` | Actual app registration provisions OpenEMR first, then creates the app user |
+| `POST /auth/session/init` | `src/module/auth/auth.service.ts:login` + `src/module/auth/helper.ts:autoConnectOpenEMR` | No separate session-init route; exchange happens inside login |
+| `attachEmrContext` middleware | `src/shared/middleware/authenticate.ts:withOpenEMR` | Actual actor selection is role-based and site-aware |
+| Proxying requests with `emrFetch` | `src/module/openemr/client-factory.ts` + `openemr` facade | Actual client resolves the token provider and tenant context automatically |
+| Redis token vault | `src/module/openemr/token.store.ts` + `openemr_tokens` | Actual storage is Postgres; do not copy Redis code |
+| JWKS endpoint | `app.ts` + `src/config/auth/jwt.ts:getPublicJwks` | Actual `kid` is `edokita-api-key-1` |
+| `client_credentials` + client secret | `src/config/openemr/service-account.config.ts` + `signOpenEMRClientAssertion` | OpenEMR requires `private_key_jwt`; shared secret is only the fallback path |
+| SLO revokes upstream token | `src/module/auth/helper.ts:invalidateAllSessions` | Actual code deletes the local token and sessions; it does not call upstream revocation |
+| Patient per-user audit | Service-account patient actor | Actual code does not mint patient-context tokens; app-side authorization is mandatory |
+| Role/site claims | `signOpenEMRAssertion` includes `role` and `site` | Module currently uses email for lookup; it does not use `role`/`site` for authorization decisions |
+
+### Key differences to preserve
+
+1. **Do not reintroduce Redis for OpenEMR tokens.** This app stores them in
+   `openemr_tokens`, keyed by app user. Token encryption at rest is not implemented in
+   the current store.
+2. **Do not restore Authorization Code + PKCE for this flow.** It would require a
+   browser redirect and a callback route that this API does not expose.
+3. **Do not store the OpenEMR password.** Staff provisioning creates an unusable
+   password and uses the broker exchange.
+4. **Do not call the broker with a patient user token.** Patients use the service
+   account.
+5. **Do not assume `role` in the assertion is enforced by OpenEMR.** The app's role
+   guard and scope map are the primary authorization boundary; the module mainly
+   proves the user's identity and mints a user-bound token.
+
+---
+
+## 5. The custom OpenEMR module in detail
+
+### 5.1 Bootstrap
+
+`openemr.bootstrap.php` listens for:
+
+- `RestApiScopeEvent` to add `user/provision-staff.c` and `user/token-exchange.c`;
+- `RestApiCreateEvent` to add the two routes.
+
+The module controller receives `$EDOKITA_JWKS_URL` and expects:
+
+- issuer: `e-dokita`;
+- audience: `openemr-oidc-broker`;
+- a valid `subject_token`;
+- a registered, enabled `client_id`;
+- at least one requested scope present on the OAuth client.
+
+### 5.2 Provision staff
+
+Request:
+
+```http
+POST /apis/{site}/api/oidc-broker/provision-staff
+Authorization: Bearer <service token>
+Content-Type: application/json
+
+{
+  "email": "doctor@example.com",
+  "firstName": "Ada",
+  "lastName": "Lovelace",
+  "npi": "1234567890",
+  "role": "doctor"
+}
+```
+
+Response:
+
+```json
+{
+  "openemr_user_uuid": "00000000-0000-0000-0000-000000000000"
+}
+```
+
+The module is idempotent for an existing username/email: it updates the existing
+user and returns the UUID rather than creating a duplicate.
+
+### 5.3 Exchange token
+
+Request:
+
+```http
+POST /apis/{site}/api/oidc-broker/token-exchange
+Authorization: Bearer <service token>
+Content-Type: application/json
+
+{
+  "subject_token": "<signed app assertion>",
+  "client_id": "<openemr oauth client id>",
+  "role": "doctor",
+  "site": "default",
+  "scope": "openid api:fhir api:oemr user/Patient.read"
+}
+```
+
+Response:
+
+```json
+{
+  "access_token": "<openemr access token>",
+  "expires_in": 3600,
+  "scope": "openid api:fhir api:oemr user/Patient.read",
+  "token_type": "Bearer"
+}
+```
+
+The access token is bound to the resolved OpenEMR user UUID via
+`setUserIdentifier($userUuid)`.
+
+### 5.4 Security boundary
+
+The custom module is security-sensitive. Treat changes to it as changes to an
+authentication boundary:
+
+- keep the service token requirement on both endpoints;
+- verify signature, issuer, audience, and expiry;
+- do not trust the email until the JWT is verified;
+- keep scope intersection with the OAuth client;
+- do not accept a client-supplied OpenEMR UUID without verifying the user mapping;
+- do not log subject tokens or access tokens;
+- ensure the JWKS URL is HTTPS and reachable only from trusted networks in production;
+- fail closed if JWKS retrieval fails.
+
+---
+
+## 6. Scopes and roles
+
+### 6.1 Role scopes
+
+`src/config/openemr/user.config.ts` defines per-role scopes:
+
+| Role | Default scope profile |
+| --- | --- |
+| `patient` | patient-context read scopes (used only if a patient token is ever added) |
+| `doctor` | user-context clinical read/write scopes |
+| `admin` | user-context admin/clinical scopes |
+| `lab` | user-context lab/observation scopes |
+
+The requested scope is intersected with the OpenEMR OAuth client's registered scope
+set. A scope that is not on the client is silently dropped by the module. If the
+intersection is empty, the exchange fails with `None of the requested scopes are
+registered on the client`.
+
+### 6.2 Service scopes
+
+- `SERVICE_ACCOUNT_SCOPE`: system read scopes for FHIR reads.
+- `SERVICE_ACCOUNT_PASSWORD_SCOPE`: user-context scopes plus
+  `user/provision-staff.c` and `user/token-exchange.c` for the legacy password-grant
+  service account.
+
+The `client_credentials` path only requests system scopes. If you rely on custom
+broker routes being scope-guarded by OpenEMR, verify the service token actually has
+the custom scopes for your OpenEMR version. The current module code does not itself
+inspect the service token's scopes; it trusts that the request reached the endpoint
+with a valid service bearer token. Do not weaken that assumption without understanding
+OpenEMR's route middleware.
+
+### 6.3 Adding a scope
+
+1. Add it to the role map or service scope list.
+2. Attach it to the OpenEMR OAuth client.
+3. Restart/redeploy the API if the list is cached.
+4. Re-run `npm run openemr:scopes` for Docker setups.
+5. Re-login or call `/api/openemr/refresh` to mint a token with the new scope.
+
+---
+
+## 7. Token and audit semantics
+
+### 7.1 Staff
+
+- OpenEMR sees the staff user UUID as the token subject.
+- OpenEMR ACLs and audit logs apply to that user.
+- The app's role guard and EMR access consent still apply before a request is proxied.
+- The app stores the token, so a database compromise exposes bearer tokens until
+  expiry. The current store is not encrypted.
+
+### 7.2 Patients
+
+- Clinical requests use the service account.
+- OpenEMR audit records the service account, not the patient.
+- The app must enforce that the authenticated patient can access only their own
+  resources (for example through `patient-scope` middleware and app-level queries).
+- Do not describe patient requests as "OpenEMR-audited as the patient" in this
+  implementation.
+
+If true per-patient upstream audit is required, add a patient token-exchange path that
+OpenEMR supports, and update the module, role scopes, token store keying, and
+authorization tests together. Do not simply change `withOpenEMR` to mint patient
+tokens; verify OpenEMR's supported patient context and ACL behavior first.
+
+### 7.3 Admin
+
+- An admin with `openemr_practitioner_id` is treated as staff.
+- An admin without one uses the service account.
+- Provisioning an admin is best-effort; check the returned mapping before assuming
+  staff audit.
+
+### 7.4 Logout and revocation
+
+- Local invalidation is immediate.
+- Upstream OpenEMR token invalidation is not immediate.
+- If the threat model requires immediate upstream revocation, implement it and test
+  the failure path. Do not silently ignore a failed revocation.
+
+---
+
+## 8. Multi-site / multi-tenant behavior
+
+`clinicId` on the app user selects the OpenEMR site when present; otherwise
+`OPENEMR_DEFAULT_SITE` is used.
+
+Per-site implications:
+
+- OAuth token URL, Standard API base, and FHIR base all change by site.
+- User tokens are keyed only by `user_id` in `openemr_tokens`, but the row also stores
+  `site`; a site change forces a new exchange.
+- Service tokens are cached per site in memory.
+- The broker assertion includes `site`, but the current module does not use it for
+  lookup or authorization. The site is selected by the API base URL.
+- A single OAuth client can be reused across sites only if its scopes and JWKS are
+  valid for each site. Otherwise register one client per site and make
+  `OPENEMR_CLIENT_ID` site-aware.
+
+If you add true multi-tenant clients, make the token cache key
+`(user_id, site)` and update the unique constraint accordingly. The current
+`openemr_tokens.user_id` primary key assumes one OpenEMR token per app user.
+
+---
+
+## 9. Integrating this API into another backend application
+
+There are two directions to consider. They are often confused, so decide which one
+you are building before writing code.
+
+### 9.1 Another backend calls this API (this API is the resource server)
+
+Current support:
+
+- `authenticate` accepts a bearer app JWT issued by this API.
+- The JWT contains `userId`, `role`, `email`, and `sessionEpoch`.
+- The user must exist and the session epoch must match.
+- `withOpenEMR` then selects the OpenEMR actor.
+
+Current limitation:
+
+- There is no external OAuth client registration, client-credentials grant, consent
+  screen, or third-party scope model in this repository.
+- Do not tell an external backend to "use client_credentials" against this API
+  unless you implement it first.
+
+If another backend needs to call this API on behalf of one of your users, use one of
+these patterns:
+
+**Pattern A: backend-for-frontend (recommended for existing app users)**
+
+1. The external backend authenticates its own user.
+2. It obtains an app JWT for that user through your normal login flow, or through a
+   short-lived delegated token you add.
+3. It calls this API with that bearer token.
+4. This API applies the same role, EMR access, and patient-scope middleware.
+5. `withOpenEMR` proxies to OpenEMR.
+
+Do not let the external backend hold a long-lived first-party user token. Add a
+short-lived delegated token with an explicit audience and scope if the integration is
+long-lived.
+
+**Pattern B: service integration (only if the external system is trusted)**
+
+1. Add an OAuth client table and client-credentials grant to this API.
+2. Add a scope/consent model.
+3. Add a middleware that maps the client to an allowed app user or service actor.
+4. Bind `withOpenEMR` to that actor.
+5. Audit `client_id` and `request_id` on every proxied request.
+
+This is not implemented today. The safest short-term option is Pattern A.
+
+### 9.2 This API calls another third-party backend (this API is the broker)
+
+This is the same shape as the OpenEMR integration. Use the OpenEMR implementation as
+the reference architecture.
+
+| OpenEMR concept | Generic third-party concept | Where to plug in |
+| --- | --- | --- |
+| OpenEMR OAuth client | Provider OAuth client | Provider config module |
+| OpenEMR service token | Provider service token | Token helper |
+| OpenEMR user mapping columns | Provider account link columns | `app_users` or a link table |
+| Broker user assertion | Provider user assertion | JWT signing helper |
+| `/oidc-broker/token-exchange` | Provider token exchange | Provider adapter |
+| `openemr_tokens` | Provider token vault | New table or provider column |
+| `withOpenEMR` | `withProvider` middleware | Request context |
+| `openemr` facade | Provider client facade | Client factory |
+| `clearAccessToken` on logout | Provider token invalidation | Logout helper |
+
+Recommended steps:
+
+1. **Define the provider contract**
+   - authorization/token endpoints;
+   - supported grants;
+   - whether it supports assertion exchange, authorization code, or only client
+     credentials;
+   - whether it supports per-user tokens or only a service account;
+   - token lifetime and revocation behavior;
+   - scopes and consent requirements.
+
+2. **Register the provider client**
+   - store client id, secret or key, JWKS URL, scopes, and redirect URI if needed;
+   - never hard-code it in the API or the frontend.
+
+3. **Create the user link**
+   - add a table such as `provider_accounts(user_id, provider, provider_subject,
+     provider_patient_id, site, metadata)`;
+   - make the uniqueness constraint explicit: one user per provider per site, or one
+     user per provider account, depending on the provider.
+
+4. **Implement service authentication**
+   - prefer `private_key_jwt` or mTLS when the provider supports it;
+   - use client credentials only for provider-wide resources;
+   - cache by `(provider, site)` and collapse concurrent requests.
+
+5. **Implement delegated user authentication**
+   - if the provider supports assertion exchange, mirror
+     `signOpenEMRAssertion` + `token-exchange`;
+   - if it supports authorization code, keep the browser redirect in the provider
+     adapter and store the resulting tokens; do not mix redirect state into the
+     broker flow;
+   - if it supports only a service account, document that user-level upstream audit
+     is not available and enforce ownership in your API.
+
+6. **Vault tokens**
+   - store access token, expiry, scope, provider, site, and a stable user link;
+   - add encryption at rest for production;
+   - never return provider tokens to the browser;
+   - clear on logout and on link revocation.
+
+7. **Bind request context**
+   - implement `withProvider` like `withOpenEMR`;
+   - select actor by role and link status;
+   - resolve the token provider lazily, not at module import time.
+
+8. **Enforce authorization**
+   - provider ACLs are not your app's authorization model;
+   - check app role, consent, tenant, and resource ownership before proxying;
+   - for patient data, enforce patient ownership even if the upstream token is a
+     service account.
+
+9. **Audit**
+   - record app user id, provider, provider subject, action, resource id, request id,
+     and outcome;
+   - never log tokens or assertion strings;
+   - make upstream revocation failures visible.
+
+10. **Test the failure paths**
+    - provider unavailable;
+    - JWKS unavailable;
+    - expired token;
+    - revoked user link;
+    - scope missing;
+    - user mapped upstream but not in the app;
+    - app user mapped but not upstream;
+    - site mismatch.
+
+### 9.3 What not to copy
+
+- Do not copy the reference Redis implementation. This repo uses Postgres.
+- Do not copy a raw SQL token insert. Use the provider's token repository if available.
+- Do not copy a client-secret-only service token if the provider supports
+  `private_key_jwt`.
+- Do not assume the provider supports patient-context tokens. Verify it.
+- Do not use the same JWT algorithm for every assertion. The OpenEMR integration
+  needs RS384 for the client assertion and RS256 for the broker assertion.
+
+---
+
+## 10. Runbook and verification
+
+### 10.1 Start the stack
+
+```bash
+docker compose up -d mysql openemr postgres
+npm run openemr:scopes
+npm run db:migrate
+npm run dev
+```
+
+The API must be reachable by OpenEMR at the JWKS URL. In local Docker that is usually
+`http://host.docker.internal:8000/.well-known/jwks.json`.
+
+### 10.2 Verify JWKS
+
+```bash
+curl -s http://localhost:8000/.well-known/jwks.json | jq .
+```
+
+Expected: one RSA signing key with `kid = edokita-api-key-1`.
+
+### 10.3 Verify OpenEMR connectivity
+
+After logging in as staff:
+
+```bash
+curl -s http://localhost:8000/api/openemr/ping \
+  -H "Authorization: Bearer <app session token>" | jq .
+```
+
+Expected:
+
+```json
 {
   "success": true,
   "data": {
-    "user": {
-      "id": "uuid",
-      "email": "jane@example.com",
-      "role": "patient",
-      "firstName": "Jane",
-      "lastName": "Doe",
-      "openemr": { "patientId": "a2fb1830-…" },   // or { "practitionerId": "…" } for doctors
-      "createdAt": "…"
-    },
-    "token": "eyJ…"                                 // our app JWT (12h)
+    "version": "..."
   }
 }
 ```
 
-> `openemr.connected` becomes true only after the user completes the OAuth consent flow (§6).
+### 10.4 Force a token refresh
 
-### Critical OpenEMR‑create facts (why provisioning is written the way it is)
+```bash
+curl -s -X POST http://localhost:8000/api/openemr/refresh \
+  -H "Authorization: Bearer <app session token>" | jq .
+```
 
-- **FHIR create returns an *envelope*, not a resource.** `Patient` create → `{ pid, uuid }`;
-  `Practitioner` create → `{ id, uuid }`. The code uses **`uuid`** as the id for both FHIR reads and
-  the Standard API (`createdResourceId()` prefers `uuid`, then `id`). See `open-emr.ts:20`.
-  - `GET /apis/default/api/patient/{uuid}` → 200; with the numeric `pid` → 400.
-- After creating, the service re‑reads the resource by that id (`fhirRead`) and maps it, because the
-  create response has no full resource.
-- **Practitioner requires `npi`** — otherwise OpenEMR returns **400** `npi must be provided`. Our
-  builder sends it as an identifier: `{ system: "http://hl7.org/fhir/sid/us-npi", value: npi }`
-  (`doctor/helper.ts:11`).
-- **FHIR Practitioner writes are lossy.** `FhirPractitionerService::parseFhirResource` only persists:
-  `name` (`family`/`given`), the NPI identifier, phones (`work`→`phonew1`, `home`→`phone`,
-  `mobile`→`phonecell`), `email`, and `address` (`line`/`city`/`state`/`zip` — no `country`). It
-  **silently drops** `name.prefix` (title), `name.suffix`, `qualification`/specialty, a state‑license
-  identifier, `fax`, and `address.country` — verified by live round‑trip. Our builder still sends the
-  full shape (`doctor/helper.ts`) so the API surface is complete and future OpenEMR versions can
-  persist more, but `mapPractitioner` will only read back what OpenEMR kept.
-- **Patient create requires a proper name + telecom** — `name[].use:"official"` and at least a
-  `telecom` entry, else OpenEMR 400s with `fname must be provided`/`lname must be provided`. See
-  `buildHumanName` / `buildContactPoints` in `src/shared/utils/fhir.ts`.
+### 10.5 Inspect the token cache
+
+```sql
+SELECT user_id, site, expires_at, scope
+FROM openemr_tokens;
+```
+
+Do not select or log `access_token` in shared environments.
+
+### 10.6 Test exchange directly
+
+This is for local debugging only. Never commit a real assertion or token.
+
+```bash
+TOKEN=$(curl -s -X POST "$OPENEMR_URL/oauth2/default/token" \
+  -d grant_type=client_credentials \
+  -d client_id="$OPENEMR_CLIENT_ID" \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+  -d client_assertion="$CLIENT_ASSERTION" \
+  -d scope="api:fhir api:oemr system/Patient.read" | jq -r .access_token)
+
+curl -s -X POST "$OPENEMR_URL/apis/default/api/oidc-broker/token-exchange" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"subject_token":"'"$SUBJECT_TOKEN"'","client_id":"'"$OPENEMR_CLIENT_ID"'","role":"doctor","site":"default","scope":"api:fhir api:oemr user/Patient.read"}' | jq .
+```
+
+If you cannot mint a client assertion by hand, use the API's token helper in a
+throwaway script instead of copying production keys into a shell.
 
 ---
 
-## 5. App authentication (our own JWT)
-
-### Login
-
-`POST /api/auth/login` (public) — `loginSchema`:
-
-```jsonc
-{ "email": "jane@example.com", "password": "…" }
-```
-
-Returns the same shape as register: `{ user, token }`, or **401** `Invalid email or password`.
-
-### The token
-
-- Signed by `signAppToken` (`src/config/auth/jwt.ts:50`) — **RS256**, issuer `e-dokita`,
-  audience `e-dokita-api`, `kid=edokita-api-key-1`, expiry **12h**.
-- Payload: `{ userId, role, email, sub: userId, iss, aud, iat, exp }`.
-- Keys: `APP_JWT_PRIVATE_KEY`/`APP_JWT_PUBLIC_KEY` env vars, else `private-key.pem` /
-  `public-key.pem` at the repo root.
-
-### Protecting routes
-
-- `authenticate` (`src/shared/middleware/auth.ts:9`) — reads `Authorization: Bearer <jwt>`, verifies
-  it, loads the user, and sets `req.user = payload`. Fails with **401**.
-- `requireRole(...roles)` (`src/shared/middleware/role-guard.ts:7`) — must run **after**
-  `authenticate`; returns **403** if `req.user.role` isn't allowed.
-
-Example:
-
-```ts
-router.get("/admin/only", authenticate, requireRole("admin"), controller.handler);
-```
-
-### Roles
-
-- Defined in `src/config/db/schema/role.ts`: `roles` table + `roleSchema` (`patient|doctor|admin`).
-- `app_users.role_id` is **NOT NULL** and joins `roles`.
-- Role is an **app‑side** concept. OpenEMR does not know our roles; we map role → OpenEMR scopes
-  when starting per‑user OAuth (§8).
-
----
-
-## 6. Per‑user OpenEMR authentication (Authorization Code + PKCE + OIDC)
-
-This is how a logged‑in **staff** user (doctor/admin) connects their OpenEMR identity so we can act
-*as them*. Patients do **not** connect — their routes use the service account (see §8).
-
-### Endpoints
-
-| Step | Route | Auth |
-|---|---|---|
-| Start | `GET /api/openemr/authorize` | our JWT |
-| Callback | `GET /api/openemr/callback` | public (OpenEMR redirects here) |
-| Refresh | `POST /api/openemr/refresh` | our JWT |
-| Ping (test) | `GET /api/openemr/ping` | our JWT |
-
-### The flow
-
-1. **Start** — `OpenEMRService.startAuthorization` (`openemr.service.ts`):
-   - Generates `state`, `nonce`, and a PKCE `verifier` (48‑char random) and stores them in
-     `openemr_auth_states` (`savePending`, 10‑minute TTL).
-   - Builds the authorize URL and returns `{ url }`:
-     ```
-     {OPENEMR_URL}/oauth2/default/authorize
-       ?response_type=code
-       &client_id=…
-       &redirect_uri=…
-       &scope=<ROLE_SCOPES[role]>     // e.g. "openid offline_access api:fhir patient/Patient.read …"
-       &state=…
-       &nonce=…
-       &code_challenge=<S256(verifier)>
-       &code_challenge_method=S256
-     ```
-   - The frontend sends the browser to that URL.
-
-2. **Consent** — the user logs into OpenEMR and approves the requested scopes.
-
-3. **Callback** — OpenEMR redirects to `OPENEMR_REDIRECT_URI` with `?code=…&state=…`.
-   `AuthService.handleCallback` (`auth.service.ts:185`):
-   - `takePending(state)` — single‑use: deletes and returns the stored verifier.
-   - Exchanges the code at `/oauth2/default/token`:
-     ```
-     grant_type=authorization_code
-     &code=…
-     &redirect_uri=…
-     &client_id=…
-     &client_secret=…
-     &code_verifier=<stored verifier>
-     ```
-   - Persists the token set (`saveTokens`) and links `sub`/`fhirUser` from the `id_token` onto the
-     user (`linkOpenEMR`) → `openemr.subject`, `openemr.fhirUser`.
-
-4. **Refresh** — `getOpenEMRToken(userId, force)` (`auth/helper.ts:143`) reuses the cached access
-   token until expiry, else refreshes with `grant_type=refresh_token` and re‑saves.
-
-### Token storage
-
-- Table `openemr_tokens` keyed by user (`userId` unique), storing `accessToken`, `refreshToken`,
-  `expiresAt`, `scope`, `subject`.
-- Pending handshakes live in `openemr_auth_states` (keyed by `state`).
-
-### Using the per‑user token on a request
-
-`withOpenEMR` (`src/shared/middleware/auth.ts:30`) attaches `req.openemr` — an `OpenEMRClient` bound
-to `(force) => getOpenEMRToken(userId, force)` (auto‑refreshing, re‑mints on 401). Example from
-`openemr.route.ts`:
-
-```ts
-openemrRouter.get("/ping", authenticate, withOpenEMR, asyncHandler(async (req, res) => {
-  const data = await req.openemr!.standardGet("/api/version");
-  res.json({ success: true, data });
-}));
-```
-
-> `withOpenEMR` (`src/shared/middleware/auth.ts`) is **role‑aware**: it attaches a per‑user client for
-> `doctor`/`admin`, and the service‑account singleton for `patient`. Every resource module takes the
-> client as a parameter, so the route’s `withOpenEMR` decides whose token is used.
-
-### Quirks that will bite you
-
-- **`nonce`/`site:*` scope pollution** — OpenEMR injects a literal `nonce` scope (and sometimes
-  `site:*`) into the granted scope string. OpenEMR's own refresh validation then *rejects* it. We
-  strip both with `cleanScope()` (`auth/helper.ts:116`) before storing/echoing and before refresh.
-- **Exact redirect URI match** — `OPENEMR_REDIRECT_URI` must byte‑match the registered client.
-- **Only `code` response type**, and **PKCE `S256`**.
-- **OIDC discovery** is site‑scoped: `{OPENEMR_URL}/oauth2/default/.well-known/openid-configuration`
-  (the root `/.well-known/...` is a 404 — that's normal). SMART discovery is at
-  `{fhir_base}/.well-known/smart-configuration`.
-- **Access‑token `sub` is the OpenEMR resource‑owner user id (a UUID)**; `fhirUser` appears only in
-  the `id_token` / `/introspect`. We currently only decode the `id_token`.
-
----
-
-## 7. The service account (background / provisioning)
-
-### 7.1 How it works
-
-`getAccessToken()` in `src/shared/utils/openemr-auth.ts` is the default token provider for the
-shared singleton `openemr` (`open-emr.ts:228`). It mints a token with the **password grant**:
-
-```
-grant_type=password
-client_id=<OPENEMR_CLIENT_ID>
-username=<OPENEMR_USERNAME>      # e.g. admin
-password=<OPENEMR_PASSWORD>
-user_role=users
-scope=<OPENEMR_SCOPE>
-```
-
-- **No `client_secret`** is sent (public‑client style), matching the configured client.
-- The token is cached in‑process: `{ token, expiresAt = now + expires_in − 60s }` (60s skew),
-  de‑duplicated via an `inflight` promise, and can be seeded from `OPENEMR_ACCESS_TOKEN`.
-- `OpenEMRClient.request()` re‑mints once on a 401 (`open-emr.ts:98`).
-- The cache is module‑level, i.e. **per Node process**.
-
-Because it runs as `admin`, the service token is effectively a full EMR token — which is why we keep
-its scope as small as the code actually needs (§8).
-
-### 7.2 Why it exists
-
-Provisioning at registration time happens *before* any user OAuth handshake, system/admin endpoints
-aren't tied to an individual user, and **patient routes can't use per‑user tokens** (see §8) — so we
-need one shared credible identity.
-
-### 7.3 The `client_credentials` truth (important)
-
-OpenEMR does **not** support `client_credentials` with a shared client secret. Concretely:
-
-- OIDC discovery `grant_types_supported` = `["authorization_code","password","refresh_token"]` —
-  **no** `client_credentials`.
-- SMART configuration *advertises* `client_credentials`, but with
-  `token_endpoint_auth_methods_supported = ["client_secret_basic","private_key_jwt"]`.
-- `CustomClientCredentialsGrant.php` throws
-  `invalidRequest("client_assertion_type","assertion type is not supported")` for anything that is
-  not a **JWT client assertion** (`private_key_jwt`, RFC 7523). It's the **SMART Bulk FHIR** grant;
-  the resulting token represents OpenEMR's *system user*, not an arbitrary account.
-
-So switching the grant to `client_credentials` requires generating an RSA keypair, registering the
-public key as the client's `jwks`/`jwks_uri` (columns exist on `oauth_clients`), and sending:
-
-```
-grant_type=client_credentials
-client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
-client_assertion=<signed JWT>
-```
-
-Plain `client_credentials` with `client_id`/`client_secret` returns 401 (verified with both
-`client_secret_post` and `client_secret_basic`). Until that keypair setup is done, the **password
-grant remains the only working service‑account method**.
-
----
-
-## 8. Roles and scopes
-
-### Per‑user scopes (`ROLE_SCOPES`, `openemr.service.ts`)
-
-Requested when a **staff** user connects their OpenEMR account. (Patients don’t connect — see below.)
-
-```jsonc
-{
-  "doctor": "openid offline_access api:fhir api:oemr user/Patient.read user/Patient.write user/Observation.read user/Condition.read user/MedicationRequest.read user/AllergyIntolerance.read user/Immunization.read user/Procedure.read user/Encounter.read user/Practitioner.read user/Appointment.read user/appointment.cruds user/encounter.crus user/vital.crus user/list.r",
-  "admin":  "openid offline_access api:fhir api:oemr user/Patient.read user/Patient.write user/Practitioner.read user/Practitioner.write user/Observation.read user/Condition.read user/MedicationRequest.read user/AllergyIntolerance.read user/Immunization.read user/Procedure.read user/Encounter.read user/Appointment.read user/user.rs user/facility.crus user/appointment.cruds user/encounter.crus user/vital.crus user/list.r"
-}
-```
-
-Scope grammar: FHIR uses `user/<Resource>.<read|write>`; the **standard API uses v2 scopes**
-`user/<resource>.<cruds>` (e.g. `user/list.r`, `user/encounter.crus`); plus the API gates
-`api:fhir` / `api:oemr` and `openid` / `offline_access`.
-
-> **The OAuth client’s registered `scope` is the ceiling.** OpenEMR silently drops any requested scope
-> the client isn’t registered for — `user/list.r` was dropped until the client’s `oauth_clients.scope`
-> was updated. To add a scope, re‑register/update the client, not just `ROLE_SCOPES`. The lab scopes
-> are reconciled automatically via `npm run openemr:scopes` (see §2).
-
-### The `lab` role and lab scopes
-
-The lab workflow adds a `lab` app role (Drizzle migration `0008_lab_role.sql`) and two standard‑API
-scopes — `user/lab_order.crus` and `user/lab_result.crus` (registered in `ServerScopeListEntity.php`
-via `openemr/patches/0002-register-lab-scopes.patch`). They are requested by the `doctor`, `admin`,
-and `lab` roles and by the service account. The lab routes end in the scope resource name
-(`/api/lab_order`, `/api/lab_result`) because OpenEMR derives the required scope from the last path
-segment.
-
-### Patients are the exception
-
-Patients do **not** use per‑user tokens:
-- OpenEMR rejects non‑`user` scopes on the standard API (`not allowing patient or system role to access oemr api`), and our OAuth flow authenticates through the provider login, so a token is always provider‑context.
-- Patient‑context reads need a real patient launch (`user_role=patient`, `api:port` + `rest_portal_api` — disabled here) and are **read‑only**; OpenEMR blocks all patient‑context writes (`Patient user role is not allowed to write FHIR resources`).
-
-So patient routes run on the **service account**, with ownership enforced in app code: for role
-`patient`, `resolvePatientId` (`appointment/helper.ts`) returns the caller’s own `openemr.patientId`
-from the app DB, and the appointment list/detail paths filter to it (`appointment.service.ts`).
-
-### Service‑account scope (`OPENEMR_SCOPE`, `openemr-auth.ts:5`)
-
-Used for provisioning, system/admin endpoints, and patient‑facing routes:
-
-```
-openid api:fhir api:oemr
-user/Patient.read user/Patient.write
-user/Observation.read user/Condition.read user/MedicationRequest.read
-user/AllergyIntolerance.read user/Immunization.read user/Procedure.read user/Encounter.read
-user/Practitioner.read user/Practitioner.write
-user/Appointment.read
-user/user.rs user/facility.crus
-user/appointment.cruds user/encounter.crus user/vital.crus
-user/lab_order.crus user/lab_result.crus
-user/list.r
-```
-
-Removed as unused earlier: `user/Location.read`, `user/Organization.read`, `user/patient.crus`,
-`user/practitioner.crus`, `user/allergy.cruds`, `user/medication.cruds`, `user/immunization.rs`,
-`user/prescription.rs`, `user/procedure.rs`, `user/insurance.crus`, `user/soap_note.crus`.
-
----
-
-## 9. Navigating the dashboard vs. doing it programmatically
-
-**Dashboard (OpenEMR UI):** `http://localhost:8400`. Log in as `admin` (password `OPENEMR_PASSWORD`,
-role `api`). Use it to: register OAuth clients, view patients/practitioners/appointments, inspect
-the calendar (visit categories are `pc_catid` values), and debug. Useful menus:
-*Administration → System → API Clients*, *Patients*, *Calendar*, *Administration → Globals*.
-
-**Programmatically (our backend):** you almost never call OpenEMR directly from app code — you go
-through `OpenEMRClient` (`open-emr.ts`). Two kinds of calls:
-
-| Need | Method on the client | Example |
-|---|---|---|
-| FHIR read | `fhirRead(type, id)` | `fhirRead("Patient", uuid)` |
-| FHIR search | `fhirSearch(type, params)` | `fhirSearch("Appointment", { patient, date })` |
-| FHIR create | `fhirCreate(type, resource)` | returns envelope → use `createdResourceId()` |
-| FHIR update | `fhirUpdate(type, id, resource)` | returns the updated resource |
-| FHIR raw | `fhirGet(path)` / `fhirPost(path, body)` | `fhirGet("/metadata")` |
-| Standard GET | `standardGet(path, params?)` | `standardGet("/api/user")` |
-| Standard POST | `standardPost(path, body)` | `standardPost("/api/patient/{pid}/encounter", …)` |
-
-`standardGet/Post` auto‑unwrap the `{ data: [...] }` envelope (a few endpoints, e.g. `/api/version`,
-return a flat object — `unwrapStandard()` normalizes both into an array).
-
-### Our API surface (mounted in `app.ts`)
-
-| Prefix | Module |
-|---|---|
-| `/api/system` | version + FHIR capability (`/api/version`, `/metadata`) |
-| `/api/auth` | register/login/logout, OpenEMR authorize/callback/refresh/ping |
-| `/api/users` | profile / current‑user |
-| `/api/admin` | stats, OpenEMR users (`/api/user`), facilities (`/api/facility`) |
-| `/api/doctors` | Practitioner CRUD |
-| `/api/patients` | Patient CRUD |
-| `/api/appointments` | booking, slots, categories |
-| `/api/emr` | clinical summary (conditions/allergies/meds/immunizations/procedures/encounters, vitals/labs), encounters, vitals/intake |
-| `/api/docs` | Swagger UI (derived from Zod) |
-
-### Useful raw OpenEMR endpoints
-
-| Path | Notes |
-|---|---|
-| `GET /apis/default/api/version` | OpenEMR version |
-| `GET /apis/default/api/user` | OpenEMR users (`user/user.rs`) |
-| `GET /apis/default/api/facility` | Facilities (`user/facility.crus`) |
-| `GET /apis/default/api/list/apptcat` | Appointment categories — needs v2 scope `user/list.r` (see Troubleshooting) |
-| `POST /apis/default/api/patient/{uuid}/appointment` | Create appointment (`user/appointment.cruds`) |
-| `POST /apis/default/api/patient/{uuid}/encounter` | Create encounter (`user/encounter.crus`) |
-| `POST /apis/default/api/patient/{uuid}/encounter/{eid}/vital` | Record vitals (`user/vital.crus`) |
-| `GET /apis/default/fhir/Patient/{uuid}` | FHIR read |
-| `GET /apis/default/fhir/Appointment?patient=…&date=…` | FHIR search |
-
-**Use the `uuid`** (not the numeric `pid`) for FHIR and Standard patient/encounter paths —
-appointments are the exception (they need the numeric `pid`; see Gotchas).
-
----
-
-## 10. Environment variables
-
-See `.env` / `.env.example` and `env.ts`. Nothing about OpenEMR needs more than one URL.
-
-```dotenv
-APP_STAGE=dev
-PORT=8000
-LOCAL_URL=http://localhost
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/edokita
-
-# OpenEMR — ONE url (site root, no path)
-OPENEMR_URL=http://localhost:8400
-OPENEMR_CLIENT_ID=<client id from OpenEMR API Clients>
-OPENEMR_CLIENT_SECRET=<client secret>            # used by auth-code + refresh
-OPENEMR_USERNAME=admin                            # service account
-OPENEMR_PASSWORD=<admin password>
-OPENEMR_ACCESS_TOKEN=                             # optional pre-minted bearer (seed)
-OPENEMR_REDIRECT_URI=http://localhost:8000/api/openemr/callback
-FRONTEND_URL=http://localhost:3000
-
-# Booking defaults (install-specific OpenEMR identifiers)
-OPENEMR_DEFAULT_APPOINTMENT_CATEGORY=5
-OPENEMR_DEFAULT_FACILITY=3
-OPENEMR_DEFAULT_BILLING_LOCATION=3
-OPENEMR_WORKING_HOURS_START=09:00
-OPENEMR_WORKING_HOURS_END=17:00
-
-# App JWT RS256 (else private-key.pem / public-key.pem)
-APP_JWT_PRIVATE_KEY=
-APP_JWT_PUBLIC_KEY=
-```
-
-> The default category/facility/billing values are placeholders — confirm them against your
-> OpenEMR install (`pc_catid`, facility ids).
-
----
-
-## 11. Gotchas & troubleshooting
-
-- **`/api/list/apptcat` → 401** `scope user/list.r not in access token`. The standard API is
-  **scope‑gated** (`AuthorizationListener::onRestApiSecurityCheck`), and this route needs the v2 scope
-  `user/list.r`. Two things must both be true: the scope is in the token **and** the client’s
-  registered `oauth_clients.scope` allows it. OpenEMR silently drops `user/list.r` if the client
-  isn’t registered for it — update `oauth_clients.scope`, then re‑mint. (After that the route returns
-  a data‑level 404 when no categories exist.)
-- **Patient access denied on the standard API** → `not allowing patient or system role to access oemr
-  api`. Standard `/api/...` is `users`‑role only; patients only have the read‑only `/portal/...`
-  mirror (`api:port`, `rest_portal_api`).
-- **Standard `:pid` is inconsistent between routes** — `POST /api/patient/{pid}/appointment` and
-  `POST .../encounter/{eid}/vital` need the **numeric `pid`** (the uuid yields
-  `{"pid":"pid must be for a valid patient"}` for appointments, and for vitals is stored verbatim as
-  an integer, silently writing the row under `pid=0`), while `POST .../encounter` needs the **uuid**
-  (a numeric pid yields `Patient UUID is invalid`). App code keeps the uuid as the public id and
-  resolves the numeric pid via `resolvePatientPid` (`patient/helper.ts`) for both appointments and
-  vitals.
-- **Standard writes answer HTTP 200 even on validation failure**, in one of two shapes: raw
-  `{ <field>: { <CODE>: "<message>" } }` (appointments) or uniform
-  `{ validationErrors, internalErrors, data }` (encounters). `standardPost` inspects the body
-  (`assertNoValidationError`, `open-emr.ts`) and throws a 400 instead of treating it as success.
-- **Appointment body** requires a non‑empty `pc_hometext`, `pc_facility`, and `pc_billing_location`
-  (defaults come from `OPENEMR_DEFAULT_*`; empty strings fail `NotEmpty`); `pc_title` must be ≥2 chars.
-- **Appointment provider (`pc_aid`) is the numeric `users.id`**, not the Practitioner uuid — sending a
-  uuid yields `pc_aid must be for a valid user`. `buildAppointmentPayload` sends the numeric id and
-  `resolveProviderId` (`appointment/helper.ts`) resolves a uuid via `GET /api/user` (service account).
-- **Appointment participants** — FHIR types the provider as `PPRF` (primary performer) with actor
-  `Practitioner/{uuid}` **only when the provider has an NPI**, otherwise `Person/{uuid}`. Other codes:
-  `PART` (patient), `LOC` (location). `mapAppointment` keys off those codes (falling back to the actor
-  type) and exposes `doctorId`/`patientId`/`locationId` plus each participant’s `role`.
-- **Appointment create returns only `{ "id": <eid> }`** — `findAppointment` resolves the exact new
-  record via `GET /api/appointment/{eid}` (`pc_uuid` == FHIR `id`) then a FHIR read. (The old
-  nearest‑same‑day‑start heuristic could return a sibling appointment on a busy day.)
-- **Creates return envelopes, not resources** (see §4). Use `uuid`.
-- **Vitals are stored in imperial units and BMI is not computed server‑side** — OpenEMR's UI computes
-  BMI client‑side (`703 * lb / in²`) and only then stores it, but the REST vital insert skips that.
-  `buildVitalsPayload` (`emr/helper.ts`) computes `BMI` + `BMI_status` (mirroring the `BmiCategory`
-  boundaries) on write, and reads stay metric: `searchObservations` converts the UCUM imperial units
-  OpenEMR emits (`in_i`→cm, `lb_av`→kg, `degF`→Cel) back to metric on read. Temperature is an offset
-  conversion, not a pure factor.
-- **`npi` required** for Practitioner create; **`name.use:"official"` + telecom** for Patient create.
-- **`nonce`/`site:*` scope rejection** on refresh → strip with `cleanScope()`.
-- **MariaDB SSL quirk**: the OpenEMR container's MariaDB client (11.8.8) wants SSL while
-  `mariadb:10.11` has `have_ssl=DISABLED`. In‑container fix (ephemeral):
-  `/etc/my.cnf.d/zz-no-ssl.cnf` containing `[client]` + `ssl=0`. Apache still starts.
-- **Timezone**: `toDateString`/`toTimeString` and slot/working‑hours logic use the **server's local
-  time zone**.
-- **OAuth client re‑registration**: if you recreate the OpenEMR container/volumes you must re‑add the
-  API client and re‑copy the id/secret into `.env`.
-- **Stale refresh token** after manually curling the token endpoint: OpenEMR rotates refresh tokens,
-  so a manual exchange invalidates what the app stored. Re‑run the auth‑code flow for that user, or
-  update `openemr_tokens`.
-- **`oauth4webapi` token exchange** (`config/openemr/oauth.config.ts`) validates the `id_token` `iss` claim, which
-   OpenEMR stamps as `$OPENEMR_URL/oauth2/default` — **not** the site root. Use `OpenEMR.issuer` as the
-   `AuthorizationServer.issuer`. It also hard‑refuses plain‑HTTP endpoints, so local dev must pass
-   `oauthOptions` (`{ [allowInsecureRequests]: true }`, auto‑enabled when `OPENEMR_URL` is `http:`) to the
-   **request** helpers; the `process*` helpers don't take that option.
-- **Never send `scope` on refresh** (`auth/helper.ts` `getOpenEMRToken`). OpenEMR's
-  `IdTokenSMARTResponse::getScopeString()` deliberately **omits every `api:*` scope** (`api:oemr`,
-  `api:fhir`) from the token response `scope` field, even though they're present inside the access
-  token. If you persist that response scope and echo it back as the refresh `scope` parameter, OpenEMR
-  honours the narrower request and the new access token **loses `api:oemr`/`api:fhir`** → every
-  Standard API call then fails with `BearerTokenAuthorizationStrategy` 403 “insufficient permissions
-  for the requested resource”. Omitting `scope` makes OpenEMR reuse the refresh token's original
-  scopes (RFC 6749 §6) and the `api:*` scopes survive. A user whose chain was already narrowed this
-  way must re‑run the auth‑code flow — refresh cannot recover scopes the refresh token no longer
-  carries. (Verified: password‑grant chains preserve `api:oemr` across refresh with/without `scope`.)
+## 11. Troubleshooting
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| Login succeeds, clinical calls fail | Exchange failed at login; `autoConnectOpenEMR` logs and continues | API logs for `autoConnectOpenEMR`; call `/api/openemr/refresh`; inspect `openemr_tokens` |
+| `OpenEMR session is not available` | No token row or expired row | Re-login; check `openemr_tokens` for the user |
+| `Patients use the service account` | Patient token requested | Use the patient actor/service client, not `resolveUserOAuthToken` |
+| Token exchange 401 `Invalid token issuer` | Wrong `JWT_ISSUER` | `src/config/auth/jwt.ts` and module `$expectedIssuer` |
+| Token exchange 401 `Invalid token audience` | Wrong audience | Module expects `openemr-oidc-broker` |
+| Token exchange 401 `Unable to fetch JWKS` | OpenEMR cannot reach API | `EDOKITA_JWKS_URL`; container DNS; `host.docker.internal`; HTTPS certs |
+| Token exchange 404 `Mapped OpenEMR user not found` | Staff not provisioned, or email differs | Check OpenEMR `users`/`users_secure`; re-run provisioning |
+| Token exchange 400 `None of the requested scopes...` | Client lacks scopes | `npm run openemr:scopes`; inspect `oauth_clients.scope` |
+| Client credentials 401 | Client JWKS not registered | Inline `jwks` or `jwks_uri`; `client_id`; `is_enabled` |
+| Client credentials 401 after key rotation | OpenEMR has stale JWKS | Update `oauth_clients.jwks` or wait for `jwks_uri` refresh |
+| Standard API 401 with client_credentials | System token used for Standard API | Use a user token or the password-grant fallback for `/api/*` |
+| Appointment writes 403 | Scope or role mismatch | Role scope map; OpenEMR ACL; EMR access middleware |
+| Logout does not revoke upstream | Revocation not implemented | Add revocation call if required; current behavior is local clear |
+| Works locally, fails in production | JWKS URL or TLS trust | Use a public/reachable HTTPS JWKS URL; check egress/firewall |
 
 ---
 
 ## 12. Code map
 
-| Concern | File |
-|---|---|
-| Env + derived OpenEMR URLs | `env.ts` |
-| App JWT (sign/verify/decode) | `src/config/auth/jwt.ts` |
-| PKCE helpers | `src/config/auth/pkce.ts` |
-| Auth service (register/login/OAuth) | `src/module/auth/auth.service.ts` |
-| Auth token storage/refresh | `src/module/auth/helper.ts` |
-| Auth routes | `src/module/auth/auth.route.ts` |
-| OpenEMR client (FHIR + standard) | `src/module/openemr/open-emr.ts` |
-| Provisioning helper | `src/module/openemr/helpers.ts` |
-| Service‑account token | `src/shared/utils/openemr-auth.ts` |
-| App auth middleware | `src/shared/middleware/auth.ts` |
-| Role guard | `src/shared/middleware/role-guard.ts` |
-| Users + OpenEMR link fields | `src/module/user/helper.ts` |
-| FHIR builders/mappers | `src/shared/utils/fhir.ts`, `src/shared/utils/fhir-mapper.ts` |
-| Roles schema | `src/config/db/schema/role.ts` |
-| Route mounting | `app.ts` |
+| Concern | Main files |
+| --- | --- |
+| App session JWT / JWKS / assertions | `src/config/auth/jwt.ts`, `app.ts` |
+| Auth routes and orchestration | `src/module/auth/auth.route.ts`, `auth.controller.ts`, `auth.service.ts`, `helper.ts` |
+| OpenEMR provisioning | `src/module/openemr/provision.service.ts` |
+| Service and user token minting | `src/module/openemr/token.helper.ts`, `token.service.ts` |
+| Token vault | `src/module/openemr/token.store.ts`, `src/config/db/schema/openemr.ts` |
+| Actor selection and request context | `src/module/openemr/client-factory.ts`, `src/config/openemr-client/context.ts` |
+| Request middleware | `src/shared/middleware/authenticate.ts` |
+| OpenEMR HTTP routes | `src/module/openemr/openemr.route.ts`, `openemr.controller.ts` |
+| Role scopes | `src/config/openemr/user.config.ts` |
+| Service scopes and grant | `src/config/openemr/service-account.config.ts` |
+| OpenEMR configuration and URL derivation | `env.ts` |
+| Custom broker module | `openemr/interface/modules/custom_modules/oe-module-oidc-broker/` |
+| Local setup automation | `docker/openemr-init.sh`, `docker-compose.yml` |
+| DB schema | `src/config/db/schema/user.ts`, `openemr.ts` |
+| Transaction decorator | `src/config/db/transaction.ts` |
+| Shared utilities | `src/shared/util/openemr.ts`, `string.ts`, `uuid.ts` |
 
 ---
 
-## 13. Quick end‑to‑end recipe
+## 13. Design invariants
 
-```bash
-# 1. Start OpenEMR + databases
-docker compose up -d
+Keep these true when changing the integration:
 
-# 2. Start the backend (auto-reloads)
-npm run dev        # or: npx tsx watch app.ts
-
-# 3. Register a patient (creates an OpenEMR Patient, returns our JWT)
-curl -s -X POST http://localhost:8000/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"jane@example.com","password":"password123","role":"patient",
-       "firstName":"Jane","lastName":"Doe","phone":"+15551234567",
-       "birthDate":"1990-05-01","gender":"female"}'
-
-# 4. Log in
-curl -s -X POST http://localhost:8000/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"jane@example.com","password":"password123"}'
-
-# 5. Connect OpenEMR (per-user OAuth) — returns an authorize URL to open in a browser
-curl -s http://localhost:8000/api/openemr/authorize -H "Authorization: Bearer <token>"
-
-# 6. Confirm the per-user OpenEMR link works
-curl -s http://localhost:8000/api/openemr/ping -H "Authorization: Bearer <token>"
-```
+1. The browser never receives an OpenEMR token.
+2. The browser never logs in to OpenEMR for this flow.
+3. Staff passwords are not stored for OpenEMR.
+4. The broker assertion is short-lived and audience-bound.
+5. The service token is not sent to the browser.
+6. User tokens are scoped and bound to the OpenEMR user UUID.
+7. Patient access is enforced by the app, not assumed from upstream audit.
+8. Provider tokens are never logged.
+9. A failed exchange must not produce a misleading "connected" state.
+10. Site selection is explicit; do not mix tokens across sites.

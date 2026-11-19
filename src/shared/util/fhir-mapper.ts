@@ -1,5 +1,6 @@
+/** @format */
 import { differenceInYears, isBefore } from "date-fns";
-import { IDENTIFIER_SYSTEM } from "@shared/utils/fhir.ts";
+import { IDENTIFIER_SYSTEM } from "@shared/util/fhir.ts";
 import type {
   FhirAddress,
   FhirAppointment,

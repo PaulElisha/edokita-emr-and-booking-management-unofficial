@@ -1,7 +1,8 @@
-import { authenticate } from "@middleware/auth.ts";
+/** @format */
+import { authenticate } from "@middleware/authenticate.ts";
 import { requirePatientScope } from "@middleware/patient-scope.ts";
-import { requireRole } from "@middleware/role-guard.ts";
-import validate from "@middleware/validation.ts";
+import roleGuard from "@middleware/role-guard.ts";
+import { validate } from "@middleware/validate.ts";
 import WaitlistController from "@module/waitlist/waitlist.controller.ts";
 import {
  waitlistBodySchema,
@@ -24,24 +25,25 @@ class WaitlistRouter {
 
   this.router.get(
    "/",
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(waitlistQuerySchema, "query"),
    WaitlistController.list,
   );
   this.router.post(
    "/",
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(waitlistBodySchema),
    requirePatientScope("body"),
    WaitlistController.create,
   );
   this.router.delete(
    "/:id",
-   requireRole("admin", "doctor", "patient"),
+   roleGuard("admin", "doctor", "patient"),
    validate(idParamSchema, "params"),
    WaitlistController.remove,
   );
  }
 }
 
-export default new WaitlistRouter().router;
+const waitlistRouter = new WaitlistRouter().router;
+export default waitlistRouter;

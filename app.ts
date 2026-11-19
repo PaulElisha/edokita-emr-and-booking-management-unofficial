@@ -3,7 +3,7 @@
 import { Env } from "@/env.ts";
 import { getPublicJwks } from "@auth/jwt.ts";
 import logger from "@app/logger.ts";
-import { errorHandler } from "@middleware/error-handler.ts";
+import errorHandler from "@middleware/error-handler.ts";
 import adminRouter from "@module/admin/admin.route.ts";
 import appointmentRouter from "@module/appointment/appointment.route.ts";
 import authRouter from "@module/auth/auth.route.ts";
@@ -20,7 +20,7 @@ import scheduleRouter from "@module/schedule/schedule.route.ts";
 import systemRouter from "@module/system/system.route.ts";
 import userRouter from "@module/user/user.route.ts";
 import waitlistRouter from "@module/waitlist/waitlist.route.ts";
-import spec, { options } from "@swagger/swagger.ts";
+import spec, { options } from "@app/swagger.ts";
 import cors from "@app/cors.ts";
 import express, { type Express } from "express";
 import helmet from "@app/helmet.ts";

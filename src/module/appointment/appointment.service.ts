@@ -3,11 +3,12 @@
 import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { z } from "zod";
-import APIError from "@error/APIError.ts";
+import { Transactional } from "@db/transaction.ts";
+import * as APIError from "@error/APIError.ts";
 import {
  mapAppointment,
  type MappedAppointment,
-} from "@shared/utils/fhir-mapper.ts";
+} from "@shared/util/fhir-mapper.ts";
 import { runWithServiceAccount } from "@module/openemr/client-factory.ts";
 import { countParam } from "@shared/schemas/common.ts";
 import {
@@ -36,8 +37,8 @@ import {
 } from "@module/appointment/overlay.ts";
 import type { FhirAppointment } from "@shared/types/fhir.ts";
 import type { ListResult, Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
-import { setDefined } from "@shared/utils/object.ts";
+import asError from "@shared/error/as-error.ts";
+import { setDefined } from "@shared/util/object.ts";
 
 const appointmentStatusSchema = z.enum([
  "proposed",
@@ -154,7 +155,7 @@ class AppointmentService {
    const items = filtered.slice(0, query._count);
    return [{ total: filtered.length, items }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
  };
 
@@ -162,11 +163,12 @@ class AppointmentService {
   return AppointmentBase.loadAppointment(id);
  };
 
- updateAppointment = async (
+ @Transactional()
+ async updateAppointment(
   id: string,
   input: UpdateAppointmentInput,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   try {
    const [appointment, loadErr] = await AppointmentBase.loadAppointment(id);
    if (loadErr || !appointment) return [null, loadErr];
@@ -195,33 +197,36 @@ class AppointmentService {
 
    return [applyOverride(appointment, row), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- accept = async (
+ @Transactional()
+ async accept(
   id: string,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   const [appointment, err] = await AppointmentBase.loadAppointment(id);
   if (err || !appointment) return [null, err];
   return AppointmentBase.setStatus(appointment, "awaiting-payment", userId);
- };
+ }
 
- confirm = async (
+ @Transactional()
+ async confirm(
   id: string,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   const [appointment, err] = await AppointmentBase.loadAppointment(id);
   if (err || !appointment) return [null, err];
   return AppointmentBase.setStatus(appointment, "booked", userId);
- };
+ }
 
- reschedule = async (
+ @Transactional()
+ async reschedule(
   id: string,
   input: RescheduleAppointmentInput,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   try {
    const [appointment, loadErr] = await AppointmentBase.loadAppointment(id);
    if (loadErr || !appointment) return [null, loadErr];
@@ -246,32 +251,35 @@ class AppointmentService {
 
    return [applyOverride(appointment, row), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- done = async (
+ @Transactional()
+ async done(
   id: string,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   const [appointment, err] = await AppointmentBase.loadAppointment(id);
   if (err || !appointment) return [null, err];
   return AppointmentBase.setStatus(appointment, "fulfilled", userId);
- };
+ }
 
- cancel = async (
+ @Transactional()
+ async cancel(
   id: string,
   userId: string,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   const [appointment, err] = await AppointmentBase.loadAppointment(id);
   if (err || !appointment) return [null, err];
   return AppointmentBase.setStatus(appointment, "cancelled", userId);
- };
+ }
 
- remove = async (
+ @Transactional()
+ async remove(
   id: string,
   user: PublicUser,
- ): Promise<Result<{ success: true }>> => {
+ ): Promise<Result<{ success: true }>> {
   const client = getOpenEMRClient();
   try {
    const [appointment, loadErr] = await AppointmentBase.loadAppointment(id);
@@ -294,14 +302,15 @@ class AppointmentService {
    await removeOverride(id);
    return [{ success: true }, null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
- create = async (
+ @Transactional()
+ async create(
   input: CreateAppointmentInput,
   user: PublicUser,
- ): Promise<Result<MappedAppointment>> => {
+ ): Promise<Result<MappedAppointment>> {
   const client = getOpenEMRClient();
   try {
    const patientId = user.openemr.patientId;
@@ -338,9 +347,9 @@ class AppointmentService {
    if (overrideErr || !row) return [null, overrideErr];
    return [applyOverride(appointment, row), null];
   } catch (e) {
-   return [null, toError(e)];
+   return [null, asError(e)];
   }
- };
+ }
 
  categories = (): Promise<Result<AppointmentCategory[]>> =>
   runWithServiceAccount(() => AppointmentBase.listCategories());

@@ -1,3 +1,4 @@
+/** @format */
 export type FhirAddress = fhir4.Address;
 export type FhirAppointment = fhir4.Appointment;
 export type FhirBundle = fhir4.Bundle;

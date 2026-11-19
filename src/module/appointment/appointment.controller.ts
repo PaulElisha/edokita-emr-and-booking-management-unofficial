@@ -1,6 +1,6 @@
 /** @format */
 
-import AsyncHandler from "@middleware/async-handler.ts";
+import asyncHandler from "@shared/util/async-handler.ts";
 import type { IdParam } from "@shared/schemas/params.ts";
 import type { OpenEMRRequest } from "@shared/http.ts";
 import type { Request, Response } from "express";
@@ -13,7 +13,7 @@ import AppointmentService, {
 } from "@module/appointment/appointment.service.ts";
 
 class AppointmentController {
- getAppointments = AsyncHandler(
+ getAppointments = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, AppointmentListQuery>,
    res: Response,
@@ -27,13 +27,13 @@ class AppointmentController {
   },
  );
 
- categories = AsyncHandler(async (_req: Request, res: Response) => {
+ categories = asyncHandler(async (_req: Request, res: Response) => {
   const [data, err] = await AppointmentService.categories();
   if (err) throw err;
   res.json({ success: true, data });
  });
 
- slots = AsyncHandler(
+ slots = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, unknown, SlotsQuery>,
    res: Response,
@@ -44,7 +44,7 @@ class AppointmentController {
   },
  );
 
- getAppointment = AsyncHandler(
+ getAppointment = asyncHandler(
   async (req: OpenEMRRequest<IdParam>, res: Response) => {
    const [data, err] = await AppointmentService.getAppointment(req.params.id);
    if (err) throw err;
@@ -52,7 +52,7 @@ class AppointmentController {
   },
  );
 
- create = AsyncHandler(
+ create = asyncHandler(
   async (
    req: OpenEMRRequest<unknown, unknown, CreateAppointmentInput>,
    res: Response,
@@ -63,7 +63,7 @@ class AppointmentController {
   },
  );
 
- updateAppointment = AsyncHandler(
+ updateAppointment = asyncHandler(
   async (
    req: OpenEMRRequest<IdParam, unknown, UpdateAppointmentInput>,
    res: Response,
@@ -78,7 +78,7 @@ class AppointmentController {
   },
  );
 
- accept = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ accept = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await AppointmentService.accept(
    req.params.id,
    req.user.id,
@@ -87,7 +87,7 @@ class AppointmentController {
   res.json({ success: true, data });
  });
 
- confirm = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ confirm = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await AppointmentService.confirm(
    req.params.id,
    req.user.id,
@@ -96,7 +96,7 @@ class AppointmentController {
   res.json({ success: true, data });
  });
 
- reschedule = AsyncHandler(
+ reschedule = asyncHandler(
   async (
    req: OpenEMRRequest<IdParam, unknown, RescheduleAppointmentInput>,
    res: Response,
@@ -111,13 +111,13 @@ class AppointmentController {
   },
  );
 
- done = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ done = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await AppointmentService.done(req.params.id, req.user.id);
   if (err) throw err;
   res.json({ success: true, data });
  });
 
- cancel = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ cancel = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await AppointmentService.cancel(
    req.params.id,
    req.user.id,
@@ -126,7 +126,7 @@ class AppointmentController {
   res.json({ success: true, data });
  });
 
- remove = AsyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
+ remove = asyncHandler(async (req: OpenEMRRequest<IdParam>, res: Response) => {
   const [data, err] = await AppointmentService.remove(req.params.id, req.user);
   if (err) throw err;
   res.json({ success: true, data });
