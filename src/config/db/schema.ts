@@ -1,6 +1,6 @@
 import { users } from "./schema/user.ts";
 import { roles } from "./schema/role.ts";
-import { openemrAuthStates, openemrTokens } from "./schema/openemr.ts";
+import { openemrTokens } from "./schema/openemr.ts";
 import {
  appointmentOverrides,
  appointmentWaitlist,
@@ -18,7 +18,6 @@ import { emrAccessRequests, emrRecordAuthors } from "./schema/emr.ts";
 export default {
  users,
  roles,
- openemrAuthStates,
  openemrTokens,
  appointmentOverrides,
  providerSchedules,

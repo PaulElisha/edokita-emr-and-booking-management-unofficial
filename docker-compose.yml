@@ -1,3 +1,5 @@
+# @format
+
 networks:
  openemr-net:
   driver: bridge
@@ -48,6 +50,8 @@ services:
    - "8401:443"
   networks:
    - openemr-net
+  extra_hosts:
+   - "host.docker.internal:host-gateway"
   volumes:
    - log_data:/var/log
    - site_data:/var/www/localhost/htdocs/openemr/sites
@@ -59,6 +63,8 @@ services:
    MYSQL_DATABASE: openemr
    OE_USER: admin
    OE_PASS: ${OPENEMR_PASSWORD:?OPENEMR_PASSWORD must be set}
+   EDOKITA_JWKS_URL: ${EDOKITA_JWKS_URL:-http://host.docker.internal:8000/.well-known/jwks.json}
+   OPENEMR_SYSTEM_CLIENT_ID: ${OPENEMR_CLIENT_ID:?OPENEMR_CLIENT_ID must be set}
   depends_on:
    mysql:
     condition: service_healthy
@@ -77,8 +83,10 @@ services:
    MYSQL_DATABASE: openemr
    MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
    OPENEMR_CLIENT_ID: ${OPENEMR_CLIENT_ID:?OPENEMR_CLIENT_ID must be set}
+   EDOKITA_JWKS_URL: ${EDOKITA_JWKS_URL:-http://host.docker.internal:8000/.well-known/jwks.json}
   volumes:
    - ./docker/openemr-init.sh:/usr/local/bin/openemr-init.sh:ro
+   - ./docker/openemr-jwks.json:/jwks/jwks.json:ro
   entrypoint: ["/bin/sh", "/usr/local/bin/openemr-init.sh"]
   restart: "no"
 

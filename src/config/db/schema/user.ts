@@ -19,8 +19,6 @@ export const users = pgTable("app_users", {
  openemrPatientId: text("openemr_patient_id"),
  openemrPatientPid: text("openemr_patient_pid"),
  openemrPractitionerId: text("openemr_practitioner_id"),
- openemrUsername: text("openemr_username"),
- openemrPassword: text("openemr_password"),
  sessionEpoch: integer("session_epoch").notNull().default(0),
  createdAt: timestamp("created_at", { withTimezone: true })
   .notNull()

@@ -6,9 +6,7 @@ import { roles, roleSchema, type UserRole } from "@db/schema/role.ts";
 import { users } from "@db/schema/user.ts";
 import APIError from "@error/APIError.ts";
 import type { Result } from "@shared/types.ts";
-import { toError } from "@shared/error/error.ts";
 import { setDefined } from "@shared/utils/object.ts";
-import { decryptSecret, encryptSecret } from "@shared/utils/secret.ts";
 import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -31,11 +29,6 @@ const openEMRProvisionSchema = openEMRLinkSchema.pick({
  practitionerId: true,
 });
 export type OpenEMRProvision = z.infer<typeof openEMRProvisionSchema>;
-
-export interface OpenEMRCredentials {
- username: string;
- password: string;
-}
 
 const userSchema = z.object({
  id: z.string(),
@@ -301,49 +294,6 @@ export async function bumpSessionEpoch(
   .returning({ id: users.id });
  if (!row) return [null, APIError.notFound("User not found")];
  return [undefined, null];
-}
-
-export async function saveOpenEMRCredentials(
- id: string,
- credentials: OpenEMRCredentials,
- db: DbClient = defaultDb,
-): Promise<Result<void>> {
- try {
-  const encrypted = await encryptSecret(credentials.password);
-  const [row] = await db
-   .update(users)
-   .set({
-    openemrUsername: credentials.username,
-    openemrPassword: encrypted,
-   })
-   .where(eq(users.id, id))
-   .returning({ id: users.id });
-  if (!row) return [null, APIError.notFound("User not found")];
-  return [undefined, null];
- } catch (e) {
-  return [null, toError(e)];
- }
-}
-
-export async function getOpenEMRCredentials(
- id: string,
-): Promise<Result<OpenEMRCredentials>> {
- const [row] = await defaultDb
-  .select({
-   username: users.openemrUsername,
-   password: users.openemrPassword,
-  })
-  .from(users)
-  .where(eq(users.id, id))
-  .limit(1);
- if (!row) return [null, APIError.notFound("User not found")];
- if (!row.username || !row.password) {
-  return [null, APIError.badRequest("No OpenEMR credentials stored")];
- }
- return [
-  { username: row.username, password: await decryptSecret(row.password) },
-  null,
- ];
 }
 
 async function applyUserPatch(

@@ -1,5 +1,6 @@
 /** @format */
 
+import { OpenEMR } from "@/env.ts";
 import { createOpenEMRClient } from "@module/openemr/client-factory.ts";
 import APIError from "@error/APIError.ts";
 import AppError from "@error/app-error.ts";
@@ -50,9 +51,13 @@ export const withOpenEMR = async (
  if (!req.user) {
   return next(APIError.unauthorized());
  }
- req.openemr = createOpenEMRClient({
-  kind: req.user.role === "patient" ? "patient" : "staff",
-  userId: req.user.userId,
- });
- return runWithOpenEMR(req.openemr, next);
+ const site = req.user.clinicId || OpenEMR.defaultSite;
+ const actor =
+  req.user.role === "patient"
+   ? { kind: "patient" as const, userId: req.user.userId, site }
+   : req.user.role === "admin" && !req.user.openemr.practitionerId
+     ? { kind: "service" as const, site }
+     : { kind: "staff" as const, userId: req.user.userId, site };
+ const client = createOpenEMRClient(actor);
+ return runWithOpenEMR({ client, site }, next);
 };

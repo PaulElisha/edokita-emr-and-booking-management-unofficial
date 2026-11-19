@@ -47,7 +47,7 @@ function hasStarted(appointment: MappedAppointment): boolean {
 }
 
 async function appointmentOf(req: Request): Promise<MappedAppointment> {
- if (!req.openemr) throw APIError.unauthorized();
+ if (!req.user) throw APIError.unauthorized();
  const { id } = idParamSchema.parse(req.params);
  const [appointment, err] = await AppointmentBase.loadAppointment(
    id,

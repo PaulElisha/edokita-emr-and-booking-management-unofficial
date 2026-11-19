@@ -1,38 +1,41 @@
 /** @format */
 
+import { OpenEMR } from "@/env.ts";
 import type { RegisterInput } from "@module/auth/auth.service.ts";
 import PatientService from "@module/patient/patient.service.ts";
-import type {
- OpenEMRCredentials,
- OpenEMRProvision,
-} from "@module/user/helper.ts";
+import type { OpenEMRProvision } from "@module/user/helper.ts";
+import { createOpenEMRClient } from "@module/openemr/client-factory.ts";
+import { runWithOpenEMR } from "@openemr/context.ts";
+import APIError from "@shared/error/APIError.ts";
 import { toError } from "@shared/error/error.ts";
 import type { Result } from "@shared/types.ts";
-import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
-import { runWithOpenEMR } from "@openemr/context.ts";
-import { createOpenEMRLogin } from "./admin-ui.ts";
-import { resolveAccountByEmail } from "./directory.ts";
-import { generateOpenEMRPassword } from "./password.ts";
 
 export interface OpenEMRProvisionResult {
  link: OpenEMRProvision;
- credentials?: OpenEMRCredentials;
+}
+
+interface ProvisionStaffResponse {
+ openemr_user_uuid?: string;
+ uuid?: string;
 }
 
 export const provisionOpenEMRUser = async (
  input: RegisterInput,
 ): Promise<Result<OpenEMRProvisionResult>> => {
  try {
+  const site = input.clinicId || OpenEMR.defaultSite;
+
   if (input.role === "doctor" || input.role === "lab") {
-   return await provisionClinicalStaff(input);
+   const uuid = await provisionStaff(input, site, input.role);
+   return [{ link: { practitionerId: uuid } }, null];
   }
 
   if (input.role === "patient") {
-   return await provisionPatient(input);
+   return await provisionPatient(input, site);
   }
 
   if (input.role === "admin") {
-   await provisionAdministrator(input);
+   return [{ link: await provisionAdministrator(input, site) }, null];
   }
 
   return [{ link: {} }, null];
@@ -41,39 +44,37 @@ export const provisionOpenEMRUser = async (
  }
 };
 
-async function provisionClinicalStaff(
+async function provisionStaff(
  input: RegisterInput,
-): Promise<Result<OpenEMRProvisionResult>> {
- const password = generateOpenEMRPassword();
- const [, createErr] = await createOpenEMRLogin({
-  username: input.email,
-  password,
-  firstName: input.firstName,
-  lastName: input.lastName,
-  email: input.email,
-  npi: input.npi,
-  group: input.role === "doctor" ? "Physicians" : "Clinicians",
- });
- if (createErr) return [null, createErr];
-
- const [account, resolveErr] = await runWithOpenEMR(openemr, () =>
-  resolveAccountByEmail(input.email),
- );
- if (resolveErr || !account) return [null, resolveErr];
-
- return [
+ site: string,
+ role: "doctor" | "lab" | "admin",
+): Promise<string> {
+ const client = createOpenEMRClient({ kind: "service", site });
+ const [created] = await client.standard.post<ProvisionStaffResponse>(
+  "/api/oidc-broker/provision-staff",
   {
-   link: { practitionerId: account.uuid },
-   credentials: { username: input.email, password },
+   email: input.email,
+   firstName: input.firstName,
+   lastName: input.lastName,
+   npi: input.npi,
+   role,
   },
-  null,
- ];
+ );
+ const uuid = created?.openemr_user_uuid ?? created?.uuid;
+ if (!uuid) {
+  throw APIError.openEmr(
+   "OpenEMR did not return the provisioned staff identifier",
+  );
+ }
+ return uuid;
 }
 
 async function provisionPatient(
  input: RegisterInput,
+ site: string,
 ): Promise<Result<OpenEMRProvisionResult>> {
- const [created, err] = await runWithOpenEMR(openemr, () =>
+ const client = createOpenEMRClient({ kind: "service", site });
+ const [created, err] = await runWithOpenEMR({ client, site }, () =>
   PatientService.create({
    fname: input.firstName,
    lname: input.lastName,
@@ -97,17 +98,14 @@ async function provisionPatient(
 }
 
 // Admins can log into OpenEMR later; never block registration on this.
-async function provisionAdministrator(input: RegisterInput): Promise<void> {
+async function provisionAdministrator(
+ input: RegisterInput,
+ site: string,
+): Promise<OpenEMRProvision> {
  try {
-  await createOpenEMRLogin({
-   username: input.email,
-   password: input.password,
-   firstName: input.firstName,
-   lastName: input.lastName,
-   email: input.email,
-   group: "Administrators",
-  });
+  const uuid = await provisionStaff(input, site, "admin");
+  return { practitionerId: uuid };
  } catch {
-  // Intentionally ignored.
+  return {};
  }
 }

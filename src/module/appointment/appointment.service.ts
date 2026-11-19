@@ -1,6 +1,6 @@
 /** @format */
 
-import { getOpenEMRClient, runWithOpenEMR } from "@openemr/context.ts";
+import { getOpenEMRClient } from "@openemr/context.ts";
 
 import { z } from "zod";
 import APIError from "@error/APIError.ts";
@@ -8,7 +8,7 @@ import {
  mapAppointment,
  type MappedAppointment,
 } from "@shared/utils/fhir-mapper.ts";
-import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
+import { runWithServiceAccount } from "@module/openemr/client-factory.ts";
 import { countParam } from "@shared/schemas/common.ts";
 import {
  appointmentSearchScope,
@@ -312,7 +312,7 @@ class AppointmentService {
 
    const window = appointmentWindow(input);
    const [[providerId, providerErr], [, conflict]] = await Promise.all([
-    runWithOpenEMR(openemr, () => resolveProviderId(input.doctorId)),
+    runWithServiceAccount(() => resolveProviderId(input.doctorId)),
     assertNoConflict(input.doctorId, window),
    ]);
    if (providerErr || !providerId) return [null, providerErr];
@@ -343,7 +343,7 @@ class AppointmentService {
  };
 
  categories = (): Promise<Result<AppointmentCategory[]>> =>
-  runWithOpenEMR(openemr, () => AppointmentBase.listCategories());
+  runWithServiceAccount(() => AppointmentBase.listCategories());
 
  slots = (query: SlotsQuery): Promise<Result<Slot[]>> => {
   return AppointmentBase.computeSlots(query);

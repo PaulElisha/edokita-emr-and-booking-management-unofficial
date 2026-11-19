@@ -1,9 +1,9 @@
 /** @format */
 
-import { getOpenEMRClient, runWithOpenEMR } from "@openemr/context.ts";
+import { getOpenEMRClient } from "@openemr/context.ts";
 
 import type { CreateDoctorInput } from "@module/doctor/doctor.service.ts";
-import { serviceAccountClient as openemr } from "@module/openemr/client-factory.ts";
+import { runWithServiceAccount } from "@module/openemr/client-factory.ts";
 import {
  mapAppointment,
  type MappedPractitioner,
@@ -87,7 +87,7 @@ export async function fetchPractitionerProfiles(): Promise<
 > {
  const profiles = new Map<string, MappedQualification>();
  try {
-  const users = await runWithOpenEMR(openemr, () => listOpenEMRUsers());
+  const users = await runWithServiceAccount(() => listOpenEMRUsers());
   for (const user of users) {
    if (!user.uuid) continue;
    const specialty = user.specialty?.trim() || undefined;

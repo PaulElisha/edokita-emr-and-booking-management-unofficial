@@ -4,6 +4,7 @@ COPY openemr/src/Services/LabService.php /var/www/localhost/htdocs/openemr/src/S
 COPY openemr/src/RestControllers/LabRestController.php /var/www/localhost/htdocs/openemr/src/RestControllers/LabRestController.php
 COPY openemr/src/Services/ClinicalObservationService.php /var/www/localhost/htdocs/openemr/src/Services/ClinicalObservationService.php
 COPY openemr/src/RestControllers/ObservationRestController.php /var/www/localhost/htdocs/openemr/src/RestControllers/ObservationRestController.php
+COPY openemr/interface/modules/custom_modules/oe-module-oidc-broker /var/www/localhost/htdocs/openemr/interface/modules/custom_modules/oe-module-oidc-broker
 
 COPY openemr/patches /tmp/edokita-patches
 RUN set -eux; \
@@ -22,9 +23,11 @@ RUN chown -R apache:apache \
       /var/www/localhost/htdocs/openemr/src/Services \
       /var/www/localhost/htdocs/openemr/src/RestControllers \
       /var/www/localhost/htdocs/openemr/src/Common/Auth/OpenIDConnect/Entities \
+      /var/www/localhost/htdocs/openemr/interface/modules/custom_modules/oe-module-oidc-broker \
  && find \
       /var/www/localhost/htdocs/openemr/apis/routes \
       /var/www/localhost/htdocs/openemr/src/Services \
       /var/www/localhost/htdocs/openemr/src/RestControllers \
       /var/www/localhost/htdocs/openemr/src/Common/Auth/OpenIDConnect/Entities \
+      /var/www/localhost/htdocs/openemr/interface/modules/custom_modules/oe-module-oidc-broker \
       -type f -exec chmod 0400 {} +

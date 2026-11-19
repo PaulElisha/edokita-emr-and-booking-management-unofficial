@@ -96,7 +96,7 @@ class OpenEMRClient {
  private async getAccessToken(force = false): Promise<string> {
   if (force) {
    this.cachedToken = null;
-  } else if (this.cachedToken) {
+  } else if (isTokenUsable(this.cachedToken)) {
    return this.cachedToken;
   }
 
@@ -296,9 +296,14 @@ function unwrapOrThrow<T>(envelope: unknown): T[] {
   );
  } else if (!("data" in record || "id" in record)) {
   const fields = Object.values(record);
+  const hasMetadata = Object.keys(record).some((key) =>
+   METADATA_KEYS.has(key),
+  );
   if (
+   !hasMetadata &&
    fields.length > 0 &&
-   fields.every((v) => v && typeof v === "object" && !Array.isArray(v))
+   fields.every((v) => v && typeof v === "object" && !Array.isArray(v)) &&
+   fields.every(hasOnlyStringLeaves)
   ) {
    throwIfMessages(collectMessages(fields), envelope);
   }
@@ -320,6 +325,24 @@ function safeParse(text: string): unknown {
  } catch {
   return text;
  }
+}
+
+const METADATA_KEYS = new Set([
+ "meta",
+ "links",
+ "link",
+ "resourceType",
+ "entry",
+ "total",
+]);
+
+function hasOnlyStringLeaves(value: unknown): boolean {
+ if (typeof value === "string") return true;
+ if (Array.isArray(value)) return value.every(hasOnlyStringLeaves);
+ if (value && typeof value === "object") {
+  return Object.values(value).every(hasOnlyStringLeaves);
+ }
+ return false;
 }
 
 function collectMessages(value: unknown, out: string[] = []): string[] {
